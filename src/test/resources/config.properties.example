@@ -1,0 +1,8 @@
+platformName=iOS
+automationName=XCUITest
+deviceName=YOUR_DEVICE_NAME
+platformVersion=YOUR_IOS_VERSION
+bundleId=YOUR_APP_BUNDLE_ID
+udid=YOUR_DEVICE_UDID
+associate=YOUR_ASSOCIATE_PIN
+appium.server.url=http://127.0.0.1:4723/
