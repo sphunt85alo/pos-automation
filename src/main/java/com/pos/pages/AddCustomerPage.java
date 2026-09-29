@@ -1,19 +1,21 @@
 package com.pos.pages;
 
+import io.appium.java_client.AppiumBy;
+import com.pos.mobile.IosLocators;
 import io.appium.java_client.ios.IOSDriver;
 import io.qameta.allure.Allure;
+import org.openqa.selenium.By;
 import org.openqa.selenium.WebElement;
-import org.openqa.selenium.remote.RemoteWebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
 
 import java.util.Locale;
-import java.util.Map;
 
 public class AddCustomerPage extends BasePage {
 
-    private String addCustomerTitle = "//XCUIElementTypeApplication[@name=\"Shopify POS\"]/XCUIElementTypeWindow[1]/XCUIElementTypeOther[2]/XCUIElementTypeOther[2]/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther/XCUIElementTypeOther[2]/XCUIElementTypeOther";
-    private String searchCustomer = "//XCUIElementTypeSearchField[@name=\"Component.SearchBar.TextInput\"]";
-    private String searchCustomerTitle = "//XCUIElementTypeStaticText[@name=\"Search Customer\"]";
-    private String customerSearchResult = "//XCUIElementTypeOther[@name='Screen.UIExtensionModal']//XCUIElementTypeScrollView//XCUIElementTypeButton";
+    private static final By SEARCH_CUSTOMER =
+            AppiumBy.accessibilityId("Component.SearchBar.TextInput");
+    private static final By SEARCH_CUSTOMER_TITLE =
+            AppiumBy.accessibilityId("Search Customer");
 
     public AddCustomerPage(IOSDriver driver) {
         super(driver);
@@ -27,25 +29,26 @@ public class AddCustomerPage extends BasePage {
         String searchText = customerEmail.substring(0, customerEmail.indexOf('@'));
         String normalizedEmail = customerEmail.toLowerCase(Locale.ROOT);
 
-        clickElement(searchCustomer);
-        if (isElementPresent(searchCustomerTitle)) {
-            clickElement(searchCustomer);
+        clickElement(SEARCH_CUSTOMER);
+        if (isVisible(SEARCH_CUSTOMER_TITLE)) {
+            clickElement(SEARCH_CUSTOMER);
         }
-        sendKeysByXPath(searchCustomer, searchText);
-        WebElement matchingCustomer = findElements(customerSearchResult).stream()
+        sendKeys(SEARCH_CUSTOMER, searchText);
+        By matchingCustomerLocator = IosLocators.buttonContaining(customerEmail);
+        WebElement matchingCustomer = wait.until(driver -> driver
+                .findElements(matchingCustomerLocator).stream()
+                .filter(WebElement::isDisplayed)
                 .filter(result -> {
                     String resultName = result.getAttribute("name");
                     return resultName != null
                             && resultName.toLowerCase(Locale.ROOT).contains(normalizedEmail);
                 })
                 .findFirst()
-                .orElseThrow(() -> new IllegalStateException(
-                        "No customer search result contains email: " + customerEmail));
+                .orElse(null));
 
-        driver.executeScript("mobile: scrollToElement", Map.of(
-                "elementId", ((RemoteWebElement) matchingCustomer).getId()
-        ));
+        gestures.scrollTo(matchingCustomer);
         matchingCustomer.click();
+        wait.until(ExpectedConditions.invisibilityOfElementLocated(SEARCH_CUSTOMER));
         Allure.step("Found Customer from search results");
     }
 }

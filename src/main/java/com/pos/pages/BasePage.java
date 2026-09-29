@@ -1,83 +1,81 @@
 package com.pos.pages;
 
-import io.appium.java_client.AppiumBy;
+import com.pos.mobile.IosGestures;
+import com.pos.mobile.IosLocators;
+import com.pos.utils.ConfigManager;
 import io.appium.java_client.ios.IOSDriver;
 import org.openqa.selenium.By;
+import org.openqa.selenium.Point;
+import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
-
-import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 
-public class BasePage {
+public abstract class BasePage {
+    protected final IOSDriver driver;
+    protected final WebDriverWait wait;
+    protected final IosGestures gestures;
+    protected final System.Logger logger = System.getLogger(getClass().getName());
 
-    protected IOSDriver driver;
-    protected WebDriverWait wait;
-
-    public BasePage(IOSDriver driver) {
-        this.driver = driver;
-        this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+    protected BasePage(IOSDriver driver) {
+        this.driver = Objects.requireNonNull(driver, "A page requires an initialized iOS driver");
+        this.wait = new WebDriverWait(driver, ConfigManager.timeout("wait.element.seconds", 10));
+        // Retry observations of a rebuilding native tree, never repeat a mutating click/type operation.
+        this.wait.ignoring(StaleElementReferenceException.class);
+        this.gestures = new IosGestures(driver);
     }
 
-    protected void implicitWait() {
-        driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(10));
+    protected WebElement findElement(By locator) {
+        return wait.until(ExpectedConditions.visibilityOfElementLocated(locator));
     }
 
-    // ==========================================
-    // XPath Specific Helper Methods
-    // ==========================================
-
-    /** Find a single visible element using XPath */
-    protected WebElement findElement(String xpath) {
-        return wait.until(ExpectedConditions.visibilityOfElementLocated(By.xpath(xpath)));
+    protected List<WebElement> findElements(By locator) {
+        return wait.until(ignored -> {
+            List<WebElement> visible = visibleElements(locator);
+            return visible.isEmpty() ? null : visible;
+        });
     }
 
-    /** Find a list of visible elements using XPath */
-    protected List<WebElement> findElements(String xpath) {
-        wait.until(ExpectedConditions.presenceOfElementLocated(By.xpath(xpath)));
-        return driver.findElements(By.xpath(xpath));
+    protected List<WebElement> visibleElements(By locator) {
+        return driver.findElements(locator).stream().filter(WebElement::isDisplayed).toList();
     }
 
-    /** Click an element located specifically by XPath */
-    protected void clickElement(String xpath) {
-        wait.until(ExpectedConditions.elementToBeClickable(By.xpath(xpath))).click();
+    protected void clickElement(By locator) {
+        wait.until(ExpectedConditions.elementToBeClickable(locator)).click();
     }
 
-    /** Type text into an element located by XPath */
-    protected void sendKeysByXPath(String xpath, String text) {
-        WebElement element = findElement(xpath);
+    protected void sendKeys(By locator, String text) {
+        Objects.requireNonNull(text, "Input text");
+        WebElement element = wait.until(ExpectedConditions.elementToBeClickable(locator));
         element.clear();
         element.sendKeys(text);
     }
 
-    /** Get text from a visible element located by XPath */
-    protected String getText(String xpath) {
-        return findElement(xpath).getText();
+    protected String getText(By locator) { return findElement(locator).getText(); }
+
+    /** Immediate observation only; optional elements must not add hidden waits. */
+    protected boolean isVisible(By locator) {
+        try { return !visibleElements(locator).isEmpty(); }
+        catch (StaleElementReferenceException changedTree) { return false; }
     }
 
-    /**
-     * Returns whether at least one visible element matches the XPath.
-     * Unlike {@link #findElement(String)}, this method does not throw when the
-     * element is not present on the current screen.
-     */
-    protected boolean isElementPresent(String xpath) {
-        return driver.findElements(By.xpath(xpath)).stream().anyMatch(WebElement::isDisplayed);
+    /** @deprecated This helper checks visibility, not just DOM presence. Use isVisible(). */
+    @Deprecated
+    protected boolean isElementPresent(By locator) { return isVisible(locator); }
+
+    protected void waitUntilHidden(By locator) {
+        wait.until(ExpectedConditions.invisibilityOfElementLocated(locator));
     }
 
-    // ==========================================
-    // Dynamic Locator Builders (Useful for POS Items/Tables)
-    // ==========================================
+    protected void tap(Point point) { gestures.tap(point.getX(), point.getY()); }
 
-    /** Helper for dynamic XPath strings (e.g., finding a item row by SKU or text) */
-    protected By getXPathByText(String text) {
-        return By.xpath("//*[@label='" + text + "' or @name='" + text + "' or @value='" + text + "']");
-    }
+    protected String escapePredicateValue(String value) { return IosLocators.escapePredicateValue(value); }
 
-    /** Click an element dynamically by its visible text or label */
-    protected void clickByText(String text) {
-        wait.until(
-                ExpectedConditions.elementToBeClickable(getXPathByText(text))
-        ).click();
+    protected By getLocatorByText(String text) {
+        String escaped = escapePredicateValue(text);
+        return io.appium.java_client.AppiumBy.iOSNsPredicateString(
+                "label == '" + escaped + "' OR name == '" + escaped + "' OR value == '" + escaped + "'");
     }
 }

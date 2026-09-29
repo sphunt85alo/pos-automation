@@ -37,3 +37,6 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+# Generated TestNG output from IDE runs
+/test-output/

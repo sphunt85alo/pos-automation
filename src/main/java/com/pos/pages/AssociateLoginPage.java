@@ -1,38 +1,41 @@
 package com.pos.pages;
 
+import io.appium.java_client.AppiumBy;
 import io.appium.java_client.ios.IOSDriver;
 import io.qameta.allure.Allure;
+import org.openqa.selenium.By;
+import org.openqa.selenium.support.ui.ExpectedConditions;
 
-public class AssociateLoginPage extends BasePage{
+public class AssociateLoginPage extends BasePage {
+
+    private static final By PIN_VERIFICATION_SCREEN =
+            AppiumBy.accessibilityId("Screen.PinVerification");
+    private static final By SUBMIT_PIN =
+            AppiumBy.accessibilityId("Component.PINPad.KeyPad.SubmitButton");
+    private static final By HOME_SCREEN = AppiumBy.accessibilityId("Screen.Home");
 
     public AssociateLoginPage(IOSDriver driver) {
         super(driver);
     }
 
-    private String storeName = getText("//XCUIElementTypeOther[@name=\"Screen.PinVerification\"]//XCUIElementTypeStaticText[following-sibling::XCUIElementTypeOther[@name=\"Component.PINPad\"]]");
-    private String pinVerficationScreen = "//XCUIElementTypeOther[@name=\"Screen.PinVerification\"]";
-    private String submitPin = "//XCUIElementTypeButton[@name=\"Component.PINPad.KeyPad.SubmitButton\"]";
-    private String deleteString = "//XCUIElementTypeButton[@name=\"Component.PINPad.KeyPad.DeleteButton\"]/XCUIElementTypeOther[1]";
-
-    private String getPinDigitXPath(char digit) {
-        return "//XCUIElementTypeOther[@name='Screen.PinVerification']"
-                + "//XCUIElementTypeButton[@name='Component.PINPad.KeyPad.DigitButton."
-                + digit + "']";
+    private By getPinDigitLocator(char digit) {
+        return AppiumBy.accessibilityId(
+                "Component.PINPad.KeyPad.DigitButton." + digit);
     }
 
     public void enterPin(String pin) {
-       if(isElementPresent(pinVerficationScreen)){
-           Allure.step("Landed in login screen");
-       }
         if (pin == null || !pin.matches("\\d+")) {
             throw new IllegalArgumentException("PIN must contain only numeric values");
         }
 
+        findElement(PIN_VERIFICATION_SCREEN);
+        Allure.step("Landed in login screen");
+
         for (char digit : pin.toCharArray()) {
-            clickElement(getPinDigitXPath(digit));
+            clickElement(getPinDigitLocator(digit));
         }
 
-        clickElement(submitPin);
+        clickElement(SUBMIT_PIN);
+        wait.until(ExpectedConditions.visibilityOfElementLocated(HOME_SCREEN));
     }
-
 }

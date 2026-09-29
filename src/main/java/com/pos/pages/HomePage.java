@@ -1,84 +1,172 @@
 package com.pos.pages;
 
+import io.appium.java_client.AppiumBy;
+import com.pos.mobile.IosLocators;
 import io.appium.java_client.ios.IOSDriver;
 import org.openqa.selenium.By;
+import org.openqa.selenium.Rectangle;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.ExpectedConditions;
 
+import java.util.List;
 import java.util.Locale;
 
-public class HomePage extends BasePage{
+public class HomePage extends BasePage {
+
+    private static final By ADD_CUSTOMER = AppiumBy.accessibilityId("Add Customer");
+    private static final By OPEN_SEARCH = AppiumBy.accessibilityId("Component.SearchBar");
+    private static final By SEARCH_INPUT = AppiumBy.iOSClassChain(
+            "**/XCUIElementTypeOther[`name == 'Component.SearchBar'`]/**/XCUIElementTypeSearchField");
+    private static final By CLOSE_SEARCH =
+            AppiumBy.accessibilityId("Component.SearchBar.Text.CancelSearchIconLeft");
+    private static final By PRODUCTS =
+            AppiumBy.accessibilityId("Component.SegmentedControl.Segment.products");
+    private static final By PRODUCTS_TAB_SELECTED =
+            AppiumBy.accessibilityId("Search for products, orders, or customers");
+    private static final By PRODUCTS_ADDED_TO_CART = AppiumBy.iOSNsPredicateString(
+            "type == 'XCUIElementTypeButton' AND name BEGINSWITH 'Screen.Cart.cartLineItem-'");
+    private static final By CHECKOUT = AppiumBy.accessibilityId("Screen.Cart.CheckoutButton");
+
+    private String lastAddedProductName;
+    private String lastAddedSku;
 
     public HomePage(IOSDriver driver) {
         super(driver);
     }
 
-    private String addCustomer = "//XCUIElementTypeButton[@name=\"Add Customer\"]/XCUIElementTypeOther[@name=\"Component.FadeIn.animatedView\"]";
-    private String editCustomer = "(//XCUIElementTypeStaticText[@name=\"Edit Customer\"])[2]";
-    private String addGiftCard = "//XCUIElementTypeButton[@name=\"Add gift card\"]";
-    private String openSearch = "//XCUIElementTypeOther[@name=\"Screen.Home\"]"
-            + "//XCUIElementTypeButton[@name=\"Component.SearchBar\"]";
-    private String searchInput = "//XCUIElementTypeOther[@name=\"Component.SearchBar\"]/XCUIElementTypeOther[2]/XCUIElementTypeSearchField";
-    private String products = "//XCUIElementTypeButton[@name=\"Component.SegmentedControl.Segment.products\"]";
-    private String productsTabSelected = "(//XCUIElementTypeStaticText[@name=\"Search for products, orders, or customers\"])[1]";
-    private String orders = "//XCUIElementTypeButton[@name=\"Component.SegmentedControl.Segment.orders\"]";
-    private String customers = "//XCUIElementTypeButton[@name=\"Component.SegmentedControl.Segment.customers\"]";
-    private String searchResults = "//XCUIElementTypeOther[@name=\"Screen.Search.ResultList\"]//XCUIElementTypeScrollView//XCUIElementTypeButton";
-    private String cancelTheSearch = "(//XCUIElementTypeButton[@name=\"Component.SearchBar.Text.CancelSearchIconLeft\"])[1]";
-
-    // Cart Screen Elements
-    private String customerAddedToCartLocator = "//XCUIElementTypeOther[@name=\"Screen.Cart.CustomerRow\"]/XCUIElementTypeOther/XCUIElementTypeButton";
-    private String productsAddedToCart =
-            "//XCUIElementTypeOther[@name='CartProductsList']" +
-                    "//XCUIElementTypeButton[starts-with(@name, 'Screen.Cart.cartLineItem-')]";
-    private String checkOut = "//XCUIElementTypeOther[@name=\"Screen.Cart.CheckoutButton\"]";
-
-
-    /*All Extension
-    enter functionalities*/
-    public void enterAddCustomerTitle(){
-        clickElement(addCustomer);
+    public void openAddCustomer() {
+        clickElement(ADD_CUSTOMER);
     }
 
-    /* Product Search functionalities */
-    public void addProductToCart (String sku){
-        clickElement(openSearch);
-        if (!isElementPresent(products)) {
-            throw new IllegalStateException("Product search tab is not displayed");
+    /** @deprecated Use openAddCustomer(). */
+    @Deprecated
+    public void enterAddCustomerTitle() { openAddCustomer(); }
+
+    public void addProductBySku(String sku) {
+        if (sku == null || sku.isBlank()) {
+            throw new IllegalArgumentException("SKU must not be blank");
         }
 
-        if (!isElementPresent(productsTabSelected)) {
-            clickElement(products);
+        clickElement(OPEN_SEARCH);
+        findElement(PRODUCTS);
+
+        if (!isVisible(PRODUCTS_TAB_SELECTED)) {
+            clickElement(PRODUCTS);
         }
 
-        sendKeysByXPath(searchInput, sku);
-        findElements(searchResults).stream()
-                .filter(result -> {
-                    String resultName = result.getAttribute("name");
-                    return resultName != null && resultName.contains(sku);
-                })
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException(
-                        "No sku search result contains: " + sku))
-                .click();
+        sendKeys(SEARCH_INPUT, sku);
+        By matchingSku = IosLocators.buttonContaining(sku);
+        WebElement matchingResult = wait.until(
+                ExpectedConditions.elementToBeClickable(matchingSku));
 
-        clickElement(cancelTheSearch);
-        if (isElementPresent(editCustomer)){
-            if(findElement(productsAddedToCart) != null){
-                clickElement(checkOut);
+        String resultName = matchingResult.getAttribute("name");
+        String productName = extractProductName(resultName);
+        matchingResult.click();
+        findElements(PRODUCTS_ADDED_TO_CART);
+        lastAddedProductName = productName;
+        lastAddedSku = sku;
+
+        if (isVisible(CLOSE_SEARCH)) {
+            clickElement(CLOSE_SEARCH);
+            wait.until(ExpectedConditions.invisibilityOfElementLocated(SEARCH_INPUT));
+        }
+    }
+
+    /** Opens the most recently added cart line. */
+    public void openCartItem(String sku) {
+        if (sku == null || sku.isBlank()) {
+            throw new IllegalArgumentException("SKU must not be blank");
+        }
+
+        if (!sku.equals(lastAddedSku)) {
+            throw new IllegalStateException("openCartItem requires the SKU most recently added by this page");
+        }
+
+        By cartProductTitle = lastAddedProductName == null
+                ? null
+                : AppiumBy.iOSNsPredicateString(
+                        "visible == 1 AND (type == 'XCUIElementTypeStaticText' "
+                                + "OR type == 'XCUIElementTypeButton') AND (name CONTAINS[c] '"
+                                + escapePredicateValue(lastAddedProductName)
+                                + "' OR label CONTAINS[c] '"
+                                + escapePredicateValue(lastAddedProductName) + "')");
+        List<WebElement> matchingTitles = cartProductTitle == null
+                ? List.of()
+                : visibleElements(cartProductTitle);
+
+        List<WebElement> cartLines = findElements(PRODUCTS_ADDED_TO_CART);
+        // The accessibility hierarchy does not reliably nest title nodes under cart rows.
+        // Scope by native row bounds so a product-search result cannot be tapped instead.
+        List<WebElement> matchingLines = cartLines.stream()
+                .filter(line -> matchingTitles.stream().anyMatch(title -> containsCenter(line, title)))
+                .toList();
+        if (matchingLines.size() > 1) {
+            throw new IllegalStateException("Multiple cart rows match the product; a SKU-specific accessibility ID is required");
+        }
+        if (matchingLines.size() == 1) {
+            WebElement row = matchingLines.getFirst();
+            List<WebElement> titlesInRow = matchingTitles.stream().filter(title -> containsCenter(row, title)).toList();
+            // Preserve the existing last-title target, now restricted to the identified row.
+            gestures.tapCenter(titlesInRow.getLast());
+        } else {
+            if (cartLines.size() != 1) {
+                throw new IllegalStateException("Cannot identify the requested product among multiple cart lines");
             }
+            Rectangle bounds = cartLines.getFirst().getRect();
+            int productContentX = bounds.getX() + Math.max(1, bounds.getWidth() * 2 / 3);
+            int productContentY = bounds.getY() + Math.max(1, bounds.getHeight() / 2);
+            gestures.tap(productContentX, productContentY);
         }
     }
 
-    /*All HomePage Cart functionalities*/
-    /** Returns whether the cart's customer row contains the supplied email address. */
+    private static boolean containsCenter(WebElement row, WebElement title) {
+        Rectangle outer = row.getRect();
+        Rectangle inner = title.getRect();
+        int x = inner.getX() + inner.getWidth() / 2;
+        int y = inner.getY() + inner.getHeight() / 2;
+        return x >= outer.getX() && x < outer.getX() + outer.getWidth()
+                && y >= outer.getY() && y < outer.getY() + outer.getHeight();
+    }
+
+    private String extractProductName(String resultName) {
+        if (resultName == null || resultName.isBlank()) {
+            return null;
+        }
+
+        int variantSeparator = resultName.indexOf(", ");
+        return variantSeparator < 0
+                ? resultName
+                : resultName.substring(0, variantSeparator);
+    }
+
+    /** Kept for callers that have not yet migrated to the clearer method name. */
+    @Deprecated
+    public void openProduct(String sku) {
+        addProductBySku(sku);
+    }
+
+    public void proceedToCheckout() {
+        findElements(PRODUCTS_ADDED_TO_CART);
+        clickElement(CHECKOUT);
+    }
+
+    /** Returns whether the cart contains a visible customer row for the email. */
     public boolean customerAddedToCart(String customerEmail) {
         if (customerEmail == null || customerEmail.isBlank()) {
             throw new IllegalArgumentException("Customer email must not be blank");
         }
 
         String normalizedEmail = customerEmail.toLowerCase(Locale.ROOT);
-        return driver.findElements(By.xpath(customerAddedToCartLocator)).stream()
-                .map(customer -> customer.getAttribute("name"))
-                .anyMatch(customerName -> customerName != null
-                        && customerName.toLowerCase(Locale.ROOT).contains(normalizedEmail));
+        By matchingCustomer = IosLocators.buttonContaining(customerEmail);
+        try {
+            return wait.until(ignored -> driver.findElements(matchingCustomer).stream()
+                    .filter(WebElement::isDisplayed)
+                    .map(customer -> customer.getAttribute("name"))
+                    .anyMatch(customerName -> customerName != null
+                            && customerName.toLowerCase(Locale.ROOT).contains(normalizedEmail)));
+        } catch (TimeoutException timeout) {
+            return false;
+        }
     }
 }

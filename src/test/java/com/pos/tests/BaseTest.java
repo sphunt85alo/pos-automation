@@ -1,67 +1,146 @@
 package com.pos.tests;
 
+import com.pos.drivers.AppiumServer;
 import com.pos.drivers.DriverFactory;
+import com.pos.listeners.FailureEvidence;
 import com.pos.listeners.TestListener;
+import com.pos.reporting.RunReportListener;
 import com.pos.utils.ConfigManager;
-import io.appium.java_client.service.local.AppiumDriverLocalService;
-import io.appium.java_client.service.local.AppiumServiceBuilder;
-import org.testng.annotations.AfterSuite;
-import org.testng.annotations.BeforeSuite;
-import org.testng.annotations.Listeners;
-import org.testng.annotations.Optional;
-import org.testng.annotations.Parameters;
+import io.appium.java_client.AppiumBy;
+import io.appium.java_client.ios.IOSDriver;
+import org.openqa.selenium.By;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.WebDriverWait;
+import org.testng.ITestContext;
+import org.testng.ITestResult;
+import org.testng.Reporter;
+import org.testng.annotations.*;
+import org.testng.xml.XmlSuite;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-import java.util.Map;
-
-@Listeners(TestListener.class)
+@Listeners({TestListener.class, RunReportListener.class})
 public class BaseTest {
+    private static final System.Logger LOG = System.getLogger(BaseTest.class.getName());
+    private static final AtomicBoolean SUITE_ACTIVE = new AtomicBoolean();
+    private static final String OWNER = "com.pos.suite.owner";
+    private static final By HOME_SCREEN = AppiumBy.accessibilityId("Screen.Home");
+    private static final By PIN_SCREEN = AppiumBy.accessibilityId("Screen.PinVerification");
+    private final AppiumServer appiumServer = new AppiumServer();
 
-    private AppiumDriverLocalService appiumService;
-
-    @BeforeSuite
+    @BeforeSuite(alwaysRun = true)
     @Parameters({"udid"})
     public void setUpSuite(@Optional("") String udid) {
-        startAppiumServer();
-        DriverFactory.initializeDriver(udid);
+        ITestContext context = currentContext();
+        requireSerialExecution(context.getSuite().getXmlSuite());
+        for (org.testng.ITestNGMethod method : context.getSuite().getAllMethods()) {
+            if (method.getThreadPoolSize() > 1
+                    || (method.getDataProviderMethod() != null && method.getDataProviderMethod().isParallel()))
+                throw new IllegalArgumentException("Parallel test invocations cannot share one iPad session");
+            requireSerialDataProviders(method.getRealClass());
+            Test test = method.getConstructorOrMethod().getMethod().getAnnotation(Test.class);
+            if (test != null && test.dataProviderClass() != Object.class)
+                requireSerialDataProviders(test.dataProviderClass());
+        }
+        if (!SUITE_ACTIVE.compareAndSet(false, true))
+            throw new IllegalStateException("Another suite owns the iPad session; use separate JVMs/devices for concurrent runs");
+        context.getSuite().setAttribute(OWNER, this);
+        try {
+            DriverFactory.initializeDriver(udid, appiumServer.start());
+            context.getSuite().setAttribute(TestListener.SUITE_DRIVER, DriverFactory.requireDriver());
+        } catch (RuntimeException startupError) {
+            try { appiumServer.close(); }
+            catch (RuntimeException cleanupError) { startupError.addSuppressed(cleanupError); }
+            context.getSuite().removeAttribute(OWNER);
+            SUITE_ACTIVE.set(false);
+            throw startupError;
+        }
+    }
+
+    static void requireSerialExecution(XmlSuite suite) {
+        if (suite.getParallel() != XmlSuite.ParallelMode.NONE
+                || suite.getTests().stream().anyMatch(test -> test.getParallel() != XmlSuite.ParallelMode.NONE))
+            throw new IllegalArgumentException("This suite reuses one iPad session; TestNG parallel execution is unsupported");
+    }
+
+    static void requireSerialDataProviders(Class<?> type) {
+        requireSerialDataProviders(type, new java.util.HashSet<>());
+    }
+
+    private static void requireSerialDataProviders(Class<?> type, java.util.Set<Class<?>> inspected) {
+        if (!inspected.add(type)) return;
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            Test classTest = current.getDeclaredAnnotation(Test.class);
+            if (classTest != null && classTest.dataProviderClass() != Object.class
+                    && classTest.dataProviderClass() != current)
+                requireSerialDataProviders(classTest.dataProviderClass(), inspected);
+            for (java.lang.reflect.Method method : current.getDeclaredMethods()) {
+                DataProvider provider = method.getAnnotation(DataProvider.class);
+                if (provider != null && provider.parallel())
+                    throw new IllegalArgumentException("Parallel data providers cannot share one iPad session");
+            }
+        }
+    }
+
+    /** Successful tests remain on Home; only failed tests trigger app recovery. */
+    @AfterMethod(alwaysRun = true)
+    public void recoverAppAfterFailure(ITestResult result) {
+        Object value = result.getTestContext().getSuite().getAttribute(TestListener.SUITE_DRIVER);
+        if (result.getStatus() != ITestResult.FAILURE || !(value instanceof IOSDriver driver)
+                || driver.getSessionId() == null) return;
+        try {
+            resetApp();
+            new WebDriverWait(driver, ConfigManager.timeout("wait.recovery.seconds", 15))
+                    .ignoring(StaleElementReferenceException.class)
+                    .until(ignored -> isVisible(driver, HOME_SCREEN) || isVisible(driver, PIN_SCREEN));
+            FailureEvidence.note("App recovery", "POS application restarted after test failure.");
+        } catch (RuntimeException recoveryError) {
+            warn("Unable to restart POS application after failure", recoveryError);
+        }
     }
 
     @AfterSuite(alwaysRun = true)
     public void tearDownSuite() {
+        ITestContext context = currentContext();
+        // TestNG may invoke inherited suite hooks on different test-class instances.
+        Object owner = context.getSuite().getAttribute(OWNER);
+        if (!(owner instanceof BaseTest resources)) return;
         try {
-            DriverFactory.quitDriver();
+            try { DriverFactory.quitDriver(); }
+            catch (RuntimeException quitError) { warn("Unable to close iOS driver", quitError); }
         } finally {
-            stopAppiumServer();
+            try { resources.appiumServer.close(); }
+            catch (RuntimeException stopError) { warn("Unable to stop Appium server", stopError); }
+            finally {
+                context.getSuite().removeAttribute(TestListener.SUITE_DRIVER);
+                context.getSuite().removeAttribute(OWNER);
+                SUITE_ACTIVE.set(false);
+            }
         }
+    }
+
+    // TestNG 7.10 does not allow native ITestContext parameter injection into suite hooks.
+    private static ITestContext currentContext() {
+        ITestResult result = Reporter.getCurrentTestResult();
+        if (result == null || result.getTestContext() == null)
+            throw new IllegalStateException("Suite lifecycle must be invoked by TestNG");
+        return result.getTestContext();
     }
 
     public void resetApp() {
-        // Terminate and relaunch the POS application between tests.
-        String bundleId = ConfigManager.getProperty("bundleId");
-        if (bundleId == null || bundleId.isBlank()) {
-            throw new IllegalStateException("Missing bundleId in config.properties");
-        }
-
-        //DriverFactory.getDriver().terminateApp(bundleId);
-        DriverFactory.getDriver().executeScript("mobile: clearApp", Map.of("bundleId", bundleId));
-        DriverFactory.getDriver().activateApp(bundleId);
+        IOSDriver driver = DriverFactory.requireDriver();
+        String bundleId = ConfigManager.require("bundleId");
+        driver.terminateApp(bundleId);
+        driver.activateApp(bundleId);
     }
 
-    private void startAppiumServer() {
-        appiumService = new AppiumServiceBuilder()
-                .usingAnyFreePort()
-                .build();
-        appiumService.start();
-
-        if (!appiumService.isRunning()) {
-            throw new IllegalStateException("Appium server did not start");
-        }
-
-        System.setProperty("appium.server.url", appiumService.getUrl().toString());
+    private static boolean isVisible(IOSDriver driver, By locator) {
+        return driver.findElements(locator).stream().anyMatch(WebElement::isDisplayed);
     }
 
-    private void stopAppiumServer() {
-        if (appiumService != null && appiumService.isRunning()) {
-            appiumService.stop();
-        }
+    private static void warn(String action, RuntimeException error) {
+        String message = action + " (" + error.getClass().getSimpleName() + ")";
+        LOG.log(System.Logger.Level.WARNING, message);
+        FailureEvidence.note("Lifecycle warning", message);
     }
 }
