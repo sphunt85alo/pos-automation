@@ -1,0 +1,44 @@
+platformName=iOS
+automationName=XCUITest
+deviceName=YOUR_DEVICE_NAME
+platformVersion=YOUR_IOS_VERSION
+bundleId=YOUR_APP_BUNDLE_ID
+udid=YOUR_DEVICE_UDID
+associate=YOUR_ASSOCIATE_PIN
+appium.server.url=http://127.0.0.1:4723/
+
+# Microsoft 365 report delivery. Credentials come from M365_* environment variables.
+# Replace the comma-separated recipients with a distribution list when confirmed.
+report.email.provider=microsoft365
+report.email.sendOn=every-run
+report.email.to=shashank.kondoor@vendor.aloyoga.com
+
+report.email.enabled=true
+report.email.from=
+report.output.directory=results/run-reports
+report.environment=local
+report.app.version=Not specified
+report.build=Not specified
+# Optional HTTPS link to a published Allure report
+report.allure.url=
+
+# Local service by default; false connects to appium.server.url without starting/stopping it.
+appium.server.managed=true
+# Defaults preserve existing synchronization behavior.
+wait.element.seconds=10
+wait.recovery.seconds=15
+wait.payment.marker.seconds=2
+wda.launch.timeout.seconds=60
+wda.allow.device.registration=true
+# Optional signing settings; supply environment-specific values externally.
+# xcodeOrgId=YOUR_APPLE_TEAM_ID
+# xcodeSigningId=Apple Development
+# updatedWDABundleId=YOUR_SIGNED_WDA_BUNDLE_ID
+# Use distinct values for independent JVM/device runs on the same host.
+# wda.local.port=8100
+# wda.mjpeg.port=9100
+# wda.derivedDataPath=/absolute/path/to/device-specific-derived-data
+# Scenario defaults are in testdata/simple-sale.properties.
+# Override sale.sku, sale.customerEmail and sale.additionalQuantity as needed.
+# All keys support JVM overrides and POS_* environment variables, e.g. POS_ASSOCIATE.
+# Select an external configuration file using -Dconfig.file or POS_CONFIG_FILE.
