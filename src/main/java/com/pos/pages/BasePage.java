@@ -20,8 +20,12 @@ public abstract class BasePage {
     protected final System.Logger logger = System.getLogger(getClass().getName());
 
     protected BasePage(IOSDriver driver) {
+        this(driver, "wait.element.seconds", 10);
+    }
+
+    protected BasePage(IOSDriver driver, String timeoutKey, int defaultSeconds) {
         this.driver = Objects.requireNonNull(driver, "A page requires an initialized iOS driver");
-        this.wait = new WebDriverWait(driver, ConfigManager.timeout("wait.element.seconds", 10));
+        this.wait = new WebDriverWait(driver, ConfigManager.timeout(timeoutKey, defaultSeconds));
         // Retry observations of a rebuilding native tree, never repeat a mutating click/type operation.
         this.wait.ignoring(StaleElementReferenceException.class);
         this.gestures = new IosGestures(driver);

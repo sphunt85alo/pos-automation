@@ -1,94 +1,72 @@
 package com.pos.pages;
 
 import io.appium.java_client.AppiumBy;
-import com.pos.mobile.IpadCheckoutLayout;
-import com.pos.utils.ConfigManager;
 import io.appium.java_client.ios.IOSDriver;
 import org.openqa.selenium.By;
-import org.openqa.selenium.Point;
-import org.openqa.selenium.TimeoutException;
-import org.openqa.selenium.WebElement;
-import org.openqa.selenium.support.ui.ExpectedConditions;
-import org.openqa.selenium.support.ui.WebDriverWait;
-
-import java.util.List;
+import org.openqa.selenium.StaleElementReferenceException;
 
 public class PaymentCompletePage extends BasePage {
 
-    private static final By HOME_SCREEN = AppiumBy.accessibilityId("Screen.Home");
-    private static final By PAYMENT_COMPLETE_SCREEN =
-            AppiumBy.accessibilityId("Screen.PaymentComplete");
-    private static final By DONE_BUTTON =
-            AppiumBy.accessibilityId("Payment.Complete.Done");
-    private static final By DONE_BUTTON_BY_LABEL = AppiumBy.iOSNsPredicateString(
-            "type == 'XCUIElementTypeButton' AND visible == 1 "
-                    + "AND (name == 'Done' OR label == 'Done')");
+    // The Home container can remain visible behind checkout. Use an interactive control.
+    private static final By HOME = AppiumBy.accessibilityId("Component.AppNavigation.TabBar.NavUtility.lockScreen");
+    private static final By PAYMENT_OPTIONS = AppiumBy.accessibilityId("Screen.CheckoutSelectPayment");
+    private static final By ACCEPT_CASH = AppiumBy.accessibilityId("Screen.AcceptCash");
+    private static final By SEND_RECEIPT = AppiumBy.accessibilityId("Screen.CheckoutComplete");
+    private static final By RECEIPT_DONE = AppiumBy.accessibilityId("Screen.CheckoutComplete.DoneButton");
+    private static final By LEGACY_COMPLETE = AppiumBy.accessibilityId("Screen.PaymentComplete");
+    private static final By LEGACY_DONE = AppiumBy.accessibilityId("Payment.Complete.Done");
 
     public PaymentCompletePage(IOSDriver driver) {
         super(driver);
     }
 
-    /** Completes the paid sale and returns only after the Home screen is visible. */
+    /** Dismisses checkout completion and verifies that interactive Home has returned. */
     public void finishSaleAndReturnHome() {
-        waitForPaymentCompleteSignal();
-        Point done = IpadCheckoutLayout.done(driver.manage().window().getSize());
+        class Completion {
+            private boolean doneTapped;
+            private String pending = "waiting for the receipt screen";
 
-        if (!clickAccessibleDone()) {
-            tap(done);
-        }
+            boolean poll() {
+                try {
+                    boolean receiptVisible = !visibleElements(SEND_RECEIPT).isEmpty();
+                    boolean legacyVisible = !receiptVisible && !visibleElements(LEGACY_COMPLETE).isEmpty();
+                    if (!receiptVisible && !legacyVisible) {
+                        pending = "waiting for interactive Home with checkout closed";
+                        return !visibleElements(HOME).isEmpty() && visibleElements(ACCEPT_CASH).isEmpty()
+                                && visibleElements(PAYMENT_OPTIONS).isEmpty();
+                    }
+                    if (doneTapped) {
+                        pending = "Done was tapped, but checkout completion is still visible";
+                        return false;
+                    }
 
-        try {
-            wait.until(ExpectedConditions.visibilityOfElementLocated(HOME_SCREEN));
-        } catch (TimeoutException firstAttempt) {
-            // A tap may arrive while the paid-screen animation is finishing.
-            // Retry the reliable coordinate target once, then fail clearly.
-            tap(done);
-            try {
-                wait.until(ExpectedConditions.visibilityOfElementLocated(HOME_SCREEN));
-            } catch (TimeoutException secondAttempt) {
-                throw new TimeoutException(
-                        "The payment completion action did not return to the Home screen.",
-                        secondAttempt);
+                    By locator = receiptVisible ? RECEIPT_DONE : LEGACY_DONE;
+                    var buttons = visibleElements(locator);
+                    if (buttons.size() != 1) {
+                        pending = "expected one visible " + locator + "; found " + buttons.size();
+                        return false;
+                    }
+                    var done = buttons.getFirst();
+                    if (!done.isEnabled()) {
+                        pending = locator + " is disabled";
+                        return false;
+                    }
+
+                    done.click();
+                    doneTapped = true;
+                    pending = "waiting for checkout completion to close after Done";
+                    return false;
+                } catch (StaleElementReferenceException refreshing) {
+                    // The next poll checks the current screen before resolving another Done button.
+                    pending = "the checkout screen or Done button refreshed before it could be verified";
+                    return false;
+                }
             }
         }
+
+        Completion completion = new Completion();
+        wait.withMessage(() -> "Could not finish checkout: " + completion.pending)
+                .until(driver -> completion.poll());
         logger.log(System.Logger.Level.INFO, "Home screen verified after payment");
     }
-
-    /**
-     * Allow a short payment animation window for builds that expose a stable
-     * completion marker. Current builds expose neither marker, so this bounded
-     * wait falls through to the proven coordinate strategy.
-     */
-    private void waitForPaymentCompleteSignal() {
-        try {
-            new WebDriverWait(driver, ConfigManager.timeout("wait.payment.marker.seconds", 2)).until(ignored ->
-                    isVisible(PAYMENT_COMPLETE_SCREEN)
-                            || isVisible(DONE_BUTTON)
-                            || isVisible(DONE_BUTTON_BY_LABEL));
-        } catch (TimeoutException noAccessibleMarker) {
-            logger.log(System.Logger.Level.DEBUG,
-                    "No accessible payment-completion marker; using the existing iPad fallback");
-        }
-    }
-
-    private boolean clickAccessibleDone() {
-        List<WebElement> doneButtons = visibleElements(DONE_BUTTON).stream().filter(WebElement::isEnabled).toList();
-        if (doneButtons.isEmpty()) {
-            doneButtons = visibleElements(DONE_BUTTON_BY_LABEL).stream().filter(WebElement::isEnabled).toList();
-        }
-
-        if (doneButtons.size() > 1) {
-            throw new IllegalStateException("Multiple enabled Done buttons; payment completion is ambiguous");
-        }
-        return doneButtons.stream()
-                .filter(WebElement::isDisplayed)
-                .filter(WebElement::isEnabled)
-                .findFirst()
-                .map(doneButton -> {
-                    doneButton.click();
-                    return true;
-                })
-                .orElse(false);
-    }
-
 }

@@ -4,6 +4,10 @@ import com.pos.utils.ConfigManager;
 import io.appium.java_client.ios.IOSDriver;
 import io.appium.java_client.ios.options.XCUITestOptions;
 import io.appium.java_client.ios.options.wda.XcodeCertificate;
+import io.appium.java_client.AppiumBy;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.WebDriverException;
+import org.openqa.selenium.support.ui.WebDriverWait;
 import java.net.URL;
 import java.time.Duration;
 import java.util.function.Supplier;
@@ -22,7 +26,28 @@ public final class DriverFactory {
 
     public static synchronized void initializeDriver(String udid, URL serverUrl) {
         XCUITestOptions options = buildOptions(udid);
-        createSession(() -> new IOSDriver(serverUrl, options));
+        boolean recover = ConfigManager.getBoolean("wda.restartOnAuthorizationFailure", true)
+                && !Boolean.TRUE.equals(options.getCapability("appium:useNewWDA"))
+                && options.getCapability("appium:webDriverAgentUrl") == null;
+        createWithRecovery(() -> new IOSDriver(serverUrl, options),
+                () -> WdaRunnerRecovery.restart(String.valueOf(options.getCapability("appium:udid"))), recover);
+    }
+
+    static synchronized void createWithRecovery(Supplier<IOSDriver> createDriver, Runnable restart, boolean enabled) {
+        try {
+            createSession(createDriver);
+        } catch (IllegalStateException firstError) {
+            if (!enabled || !startupFailure(firstError).equals("XCTEST_AUTHORIZATION_DENIED")) throw firstError;
+            LOG.log(System.Logger.Level.WARNING,
+                    "XCTest authorization failed; restarting the installed WDA runner once without reinstalling");
+            try {
+                restart.run();
+                createSession(createDriver);
+            } catch (RuntimeException retryError) {
+                retryError.addSuppressed(firstError);
+                throw retryError;
+            }
+        }
     }
 
     static synchronized void createSession(Supplier<IOSDriver> createDriver) {
@@ -31,6 +56,7 @@ public final class DriverFactory {
         try {
             candidate = createDriver.get();
             candidate.manage().timeouts().implicitlyWait(Duration.ZERO);
+            verifyUiAccess(candidate);
             driver = candidate;
             LOG.log(System.Logger.Level.INFO, "iOS driver initialized");
         } catch (RuntimeException initializationError) {
@@ -38,8 +64,35 @@ public final class DriverFactory {
                 try { candidate.quit(); }
                 catch (RuntimeException cleanupError) { initializationError.addSuppressed(cleanupError); }
             }
-            throw new IllegalStateException("Failed to initialize iOS driver; verify device, Appium and WDA configuration", initializationError);
+            throw new IllegalStateException("Failed to initialize iOS driver ["
+                    + startupFailure(initializationError) + "]; "
+                    + "verify device authorization, pairing and WDA lifecycle. No automatic reinstall was attempted.", initializationError);
         }
+    }
+
+    /** A responsive WDA /status endpoint alone does not establish XCTest authorization. */
+    static void verifyUiAccess(IOSDriver candidate) {
+        new WebDriverWait(candidate, ConfigManager.timeout("wda.health.timeout.seconds", 10)).until(ignored -> {
+            try {
+                return !candidate.findElements(AppiumBy.className("XCUIElementTypeApplication")).isEmpty()
+                        && candidate.getScreenshotAs(OutputType.BYTES).length > 0;
+            } catch (WebDriverException error) {
+                // In particular, do not let WebDriverWait swallow authorization errors
+                // wrapped in NoSuchElementException by a device/driver version.
+                throw new IllegalStateException("WDA UI access check failed [" + startupFailure(error) + "]", error);
+            }
+        });
+        LOG.log(System.Logger.Level.INFO, "WDA UI hierarchy and screenshot access verified");
+    }
+
+    static String startupFailure(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = String.valueOf(cause.getMessage());
+            if (message.contains("InvalidHostID")) return "DEVICE_PAIRING_INVALID";
+            if (message.contains("Code=41") || message.contains("Not authorized for performing UI testing actions"))
+                return "XCTEST_AUTHORIZATION_DENIED";
+        }
+        return "WDA_STARTUP_OR_UI_ACCESS_FAILED";
     }
 
     static XCUITestOptions buildOptions(String udidParam) {
@@ -52,9 +105,26 @@ public final class DriverFactory {
                 .setUdid(udid)
                 .setBundleId(ConfigManager.require("bundleId"))
                 .setAutomationName("XCUITest")
-                // Preserve the current behavior: leave the successful sale on Home after quitting.
-                .setShouldTerminateApp(false)
+                // Preserve app state between runs; the suite still owns and closes its driver session.
+                .setShouldTerminateApp(ConfigManager.getBoolean("app.shouldTerminateApp", false))
                 .setWdaLaunchTimeout(ConfigManager.timeout("wda.launch.timeout.seconds", 60));
+        options.setCapability("appium:noReset", ConfigManager.getBoolean("app.noReset", true));
+        options.setCapability("appium:forceAppLaunch", ConfigManager.getBoolean("app.forceAppLaunch", false));
+        boolean useNewWda = ConfigManager.getBoolean("wda.useNewWDA", false);
+        options.setCapability("appium:useNewWDA", useNewWda);
+        options.setCapability("appium:showXcodeLog", ConfigManager.getBoolean("wda.showXcodeLog", false));
+        // Keep native idle waits configurable for POS screens with continuous activity.
+        // Page objects still wait explicitly for each required UI state.
+        if (ConfigManager.getProperty("wda.idle.timeout.seconds") != null)
+            options.setCapability("appium:waitForIdleTimeout",
+                    ConfigManager.positiveInt("wda.idle.timeout.seconds", 10));
+        String wdaUrl = ConfigManager.getProperty("wda.webDriverAgentUrl", "").trim();
+        if (!wdaUrl.isEmpty()) {
+            if (useNewWda)
+                throw new IllegalArgumentException("wda.webDriverAgentUrl requires wda.useNewWDA=false");
+            options.setCapability("appium:webDriverAgentUrl",
+                    AppiumServer.parseUrl(wdaUrl, "wda.webDriverAgentUrl").toExternalForm());
+        }
         String platformVersion = ConfigManager.getProperty("platformVersion", "");
         if (!platformVersion.isBlank()) options.setPlatformVersion(platformVersion);
         String xcodeOrgId = ConfigManager.getProperty("xcodeOrgId", "");

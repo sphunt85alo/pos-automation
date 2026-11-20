@@ -76,6 +76,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <allure.version>2.35.3</allure.version>
         <selenium.version>4.27.0</selenium.version>
+        <allure.results.directory>${project.basedir}/results/allure-results</allure.results.directory>
+        <allure.report.directory>${project.basedir}/results/allure-report</allure.report.directory>
         <!--
           IntelliJ supplies Node and Appium from this runtime directory. Add it
           to forked test processes so AppiumServiceBuilder works even when mvn
@@ -92,6 +94,14 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.4</version>
                 <configuration>
+                    <systemPropertyVariables>
+                        <java.awt.headless>true</java.awt.headless>
+                        <allure.results.directory>${project.build.directory}/unit-allure-results</allure.results.directory>
+                    </systemPropertyVariables>
+                    <!-- BaseTest owns device lifecycle; it is not a device-free test class. -->
+                    <excludes>
+                        <exclude>**/BaseTest.java</exclude>
+                    </excludes>
                     <environmentVariables>
                         <PATH>${node.runtime.bin}:${env.PATH}</PATH>
                     </environmentVariables>
@@ -103,6 +113,9 @@
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <version>3.6.0</version>
                 <configuration>
+                    <systemPropertyVariables>
+                        <java.awt.headless>true</java.awt.headless>
+                    </systemPropertyVariables>
                     <environmentVariables>
                         <PATH>${node.runtime.bin}:${env.PATH}</PATH>
                     </environmentVariables>
@@ -126,8 +139,8 @@
                 <artifactId>allure-maven</artifactId>
                 <version>3.0.2</version>
                 <configuration>
-                    <resultsDirectory>${project.basedir}/results/allure-results</resultsDirectory>
-                    <reportDirectory>results/allure-report</reportDirectory>
+                    <resultsDirectory>${allure.results.directory}</resultsDirectory>
+                    <reportDirectory>${allure.report.directory}</reportDirectory>
                     <reportVersion>2.39.0</reportVersion>
                 </configuration>
                 <executions>

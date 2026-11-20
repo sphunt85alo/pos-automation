@@ -40,3 +40,6 @@ build/
 
 # Generated TestNG output from IDE runs
 /test-output/
+
+# Persistent local customer name sequence (survives Maven clean)
+/.customer-data/

@@ -10,7 +10,7 @@ import org.openqa.selenium.support.ui.ExpectedConditions;
 
 import java.util.Locale;
 
-public class AddCustomerPage extends BasePage {
+public class AddCustomerPage extends CustomerPage {
 
     private static final By SEARCH_CUSTOMER =
             AppiumBy.accessibilityId("Component.SearchBar.TextInput");
@@ -21,6 +21,13 @@ public class AddCustomerPage extends BasePage {
         super(driver);
     }
 
+    public void openCreateCustomer() {
+        var locators = new com.pos.mobile.ConfiguredLocators("/locators/customer.properties");
+        waitForScreen(locators.get("customer.ui.create"), "customer search");
+        clickElement(locators.get("customer.ui.create"));
+        waitForScreen(locators.get("customer.ui.createForm.firstName"), "create form");
+    }
+
     public void searchCustomer(String customerEmail) {
         if (customerEmail == null || !customerEmail.contains("@") || customerEmail.indexOf('@') == 0) {
             throw new IllegalArgumentException("customerEmail must contain text before '@'");
@@ -29,10 +36,12 @@ public class AddCustomerPage extends BasePage {
         String searchText = customerEmail.substring(0, customerEmail.indexOf('@'));
         String normalizedEmail = customerEmail.toLowerCase(Locale.ROOT);
 
+        // The extension and its search view load asynchronously; use navigation
+        // waits before the shorter field-interaction budget starts.
+        waitForScreen(SEARCH_CUSTOMER, "customer search input");
         clickElement(SEARCH_CUSTOMER);
-        if (isVisible(SEARCH_CUSTOMER_TITLE)) {
-            clickElement(SEARCH_CUSTOMER);
-        }
+        waitForScreen(SEARCH_CUSTOMER_TITLE, "customer search results");
+        clickElement(SEARCH_CUSTOMER);
         sendKeys(SEARCH_CUSTOMER, searchText);
         By matchingCustomerLocator = IosLocators.buttonContaining(customerEmail);
         WebElement matchingCustomer = wait.until(driver -> driver

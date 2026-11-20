@@ -27,6 +27,10 @@ public final class AppiumServer implements AutoCloseable {
     }
 
     static URL parseUrl(String value) {
+        return parseUrl(value, "appium.server.url");
+    }
+
+    static URL parseUrl(String value, String setting) {
         try {
             URI uri = URI.create(value);
             if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
@@ -35,7 +39,7 @@ public final class AppiumServer implements AutoCloseable {
             return uri.toURL();
         } catch (IllegalArgumentException | java.net.MalformedURLException e) {
             // Do not echo an endpoint that might contain credentials.
-            throw new IllegalArgumentException("appium.server.url must be an HTTP(S) URL without embedded credentials");
+            throw new IllegalArgumentException(setting + " must be an HTTP(S) URL without embedded credentials or fragments");
         }
     }
 

@@ -16,6 +16,10 @@ report.email.to=shashank.kondoor@vendor.aloyoga.com
 report.email.enabled=true
 report.email.from=
 report.output.directory=results/run-reports
+report.summary.enabled=true
+report.summary.groupBy=testClass
+report.summary.chart.type=pie
+report.summary.chart.perSuite=true
 report.environment=local
 report.app.version=Not specified
 report.build=Not specified
@@ -24,11 +28,34 @@ report.allure.url=
 
 # Local service by default; false connects to appium.server.url without starting/stopping it.
 appium.server.managed=true
+# Reuse a healthy WDA listener when available and preserve the POS app between runs.
+# Each suite still creates and closes its own Appium driver session.
+wda.useNewWDA=false
+# Enable only for startup diagnostics, e.g. a one-time WDA recovery run.
+wda.showXcodeLog=false
+# Optional positive native idle timeout; explicit page waits still apply.
+# wda.idle.timeout.seconds=1
+app.noReset=true
+app.forceAppLaunch=false
+app.shouldTerminateApp=false
+# Optional: connect directly to an already running, reachable WDA listener.
+# Leave unset for normal detection/startup. This is WDA's port, not Appium's 4723.
+# wda.webDriverAgentUrl=http://127.0.0.1:8100
+# To rebuild/reinstall WDA deliberately, leave its URL unset and use wda.useNewWDA=true.
 # Defaults preserve existing synchronization behavior.
 wait.element.seconds=10
+# Customer field lookups are normally below one second; transitions have a separate budget.
+# These waits do not cap the execution time of a native Appium command already in progress.
+wait.customer.field.seconds=5
+wait.customer.screen.seconds=15
 wait.recovery.seconds=15
-wait.payment.marker.seconds=2
 wda.launch.timeout.seconds=60
+# After session creation, require a native app hierarchy and a nonempty screenshot.
+# This polling budget does not interrupt an already running native command.
+wda.health.timeout.seconds=10
+# Code 41 only: restart exactly one installed WDA runner and retry once on macOS.
+# Never reinstalls WDA. Bypassed for a pinned WDA URL or useNewWDA=true.
+wda.restartOnAuthorizationFailure=true
 wda.allow.device.registration=true
 # Optional signing settings; supply environment-specific values externally.
 # xcodeOrgId=YOUR_APPLE_TEAM_ID
@@ -42,3 +69,39 @@ wda.allow.device.registration=true
 # Override sale.sku, sale.customerEmail and sale.additionalQuantity as needed.
 # All keys support JVM overrides and POS_* environment variables, e.g. POS_ASSOCIATE.
 # Select an external configuration file using -Dconfig.file or POS_CONFIG_FILE.
+
+# Customer module: defaults in testdata/add-customer.properties.
+# Email templates must retain {unique}; {scenarioCode} is c1/c2/c3.
+# {scenario} still expands to required/monthDay/fullBirthday.
+# customer.emailTemplate={scenarioCode}{unique}@example.com
+# Shared numbering continues across runs: SK1 Automation, SK2 Automation, ...
+# customer.sequenceFile=.customer-data/sequence
+# First names accept {sequence}, {unique}, or a prefix with the number appended.
+# Literal last names remain unchanged.
+# customer.required.firstName=SK{sequence}
+# customer.required.lastName=Automation
+# Month/day-only birthdays leave Year blank, as observed on the staged Birthday page.
+# Format of the applied Birthday summary after Proceed; verify against device XML.
+customer.birthday.summaryFormat=MMMM d, uuuu
+# Keyboard actions are scoped to the native keyboard, in preference order.
+customer.keyboard.advanceActions=Return,Next
+# Avoid Return on the final field; save remains a separate explicit action.
+customer.keyboard.finishActions=Done,Hide keyboard
+# IMPORTANT: locators/customer.properties contains UNVERIFIED English-label mappings.
+# Inspect the device hierarchy and override customer.ui.* for the target app build.
+# Example syntax only; replace with a real accessibility ID:
+# customer.ui.createForm.firstName=accessibility=YOUR_VERIFIED_CREATE_FIRST_NAME_ID
+# customer.ui.editForm.firstName=accessibility=YOUR_VERIFIED_EDIT_FIRST_NAME_ID
+
+# EDP scenarios always authenticate with this configured manager credential.
+managerAssociate=YOUR_MANAGER_ASSOCIATE_PIN
+edp.ft.employeePhone=3475851178
+edp.ft.employeeName=James Lee
+# Observed fixture: W5604R014, $118.00 -> $59.00 (50%). Confirm the approved policy.
+edp.ft.sku=W5604R014
+edp.ft.expectedPercent=50
+edp.roundingMode=HALF_UP
+# Defaults to the existing sale.customerEmail fixture when unset.
+# edp.customerEmail=YOUR_TEST_CUSTOMER_EMAIL
+edp.discountName=RETAIL_ONLY_EMPLOYEE_DISCOUNT
+wait.edp.screen.seconds=30

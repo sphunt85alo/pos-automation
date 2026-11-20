@@ -1,8 +1,7 @@
 package com.pos.data;
 
 import com.pos.utils.ConfigManager;
-import java.io.IOException;
-import java.io.InputStream;
+import com.pos.utils.PropertiesResource;
 import java.util.Properties;
 
 /** Scenario data is separate from device configuration and associate credentials. */
@@ -15,13 +14,7 @@ public record SaleData(String sku, String customerEmail, int additionalQuantity)
     }
 
     public static SaleData load() {
-        Properties data = new Properties();
-        try (InputStream input = SaleData.class.getResourceAsStream("/testdata/simple-sale.properties")) {
-            if (input == null) throw new IllegalStateException("Missing simple-sale test data resource");
-            data.load(input);
-        } catch (IOException e) {
-            throw new IllegalStateException("Unable to load simple-sale test data", e);
-        }
+        Properties data = PropertiesResource.load("/testdata/simple-sale.properties");
         String quantity = ConfigManager.getProperty("sale.additionalQuantity", data.getProperty("sale.additionalQuantity"));
         int increments;
         try { increments = Integer.parseInt(quantity); }

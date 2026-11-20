@@ -10,7 +10,7 @@ import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 
 import java.util.List;
-import java.util.Locale;
+import java.util.regex.Pattern;
 
 public class HomePage extends BasePage {
 
@@ -22,14 +22,31 @@ public class HomePage extends BasePage {
             AppiumBy.accessibilityId("Component.SearchBar.Text.CancelSearchIconLeft");
     private static final By PRODUCTS =
             AppiumBy.accessibilityId("Component.SegmentedControl.Segment.products");
-    private static final By PRODUCTS_TAB_SELECTED =
-            AppiumBy.accessibilityId("Search for products, orders, or customers");
+    private static final By SEARCH_HOME = AppiumBy.accessibilityId("Screen.SearchHome");
+    private static final By SEARCH_HOME_PRODUCTS = AppiumBy.accessibilityId("Screen.SearchHome.pills.products");
+    private static final By SEARCH_HOME_INPUT = AppiumBy.accessibilityId("Screen.SearchHome.searchBar");
+    private static final By SEARCH_HOME_CLOSE = AppiumBy.accessibilityId("Screen.SearchHome.closeButton");
+    private static final By HOME = AppiumBy.accessibilityId("Component.AppNavigation.TabBar.NavUtility.lockScreen");
+    private static final By OVERSELL_GUARD = AppiumBy.accessibilityId("Screen.SplitCartOversellGuard");
+    private static final By OVERSELL_CLOSE = AppiumBy.iOSNsPredicateString(
+            "type == 'XCUIElementTypeButton' AND name == 'Component.ActionBar.PrimaryActionButton' AND label == 'Close'");
+    private static final By SOLD_OUT = AppiumBy.iOSNsPredicateString(
+            "type == 'XCUIElementTypeStaticText' AND label == 'Item is sold out in store'");
     private static final By PRODUCTS_ADDED_TO_CART = AppiumBy.iOSNsPredicateString(
             "type == 'XCUIElementTypeButton' AND name BEGINSWITH 'Screen.Cart.cartLineItem-'");
     private static final By CHECKOUT = AppiumBy.accessibilityId("Screen.Cart.CheckoutButton");
 
+    private final com.pos.mobile.ConfiguredLocators customerLocators =
+            new com.pos.mobile.ConfiguredLocators("/locators/customer.properties");
+
     private String lastAddedProductName;
     private String lastAddedSku;
+    private String expectedCartProduct;
+    private boolean ownsSaleCart;
+
+    private record ProductSearch(By products, By input, By close) { }
+    private static final ProductSearch CURRENT_SEARCH = new ProductSearch(SEARCH_HOME_PRODUCTS, SEARCH_HOME_INPUT, SEARCH_HOME_CLOSE);
+    private static final ProductSearch LEGACY_SEARCH = new ProductSearch(PRODUCTS, SEARCH_INPUT, CLOSE_SEARCH);
 
     public HomePage(IOSDriver driver) {
         super(driver);
@@ -37,6 +54,99 @@ public class HomePage extends BasePage {
 
     public void openAddCustomer() {
         clickElement(ADD_CUSTOMER);
+    }
+
+    public void openAttachedCustomer(String email) {
+        if (email == null || email.isBlank()) throw new IllegalArgumentException("Customer email must not be blank");
+        attachedCustomerRow(email).findElement(IosLocators.buttonContaining(email)).click();
+    }
+
+    private WebElement attachedCustomerRow(String email) {
+        if (email == null || email.isBlank()) throw new IllegalArgumentException("Customer email must not be blank");
+        return customerScreenWait().until(ignored -> {
+            List<WebElement> matches = visibleElements(customerLocators.get("customer.ui.cart.customerRow"))
+                    .stream().filter(row -> row.findElements(IosLocators.buttonContaining(email)).stream()
+                            .anyMatch(WebElement::isDisplayed)).toList();
+            if (matches.size() > 1) throw new IllegalStateException("Multiple cart rows match the customer");
+            return matches.isEmpty() ? null : matches.getFirst();
+        });
+    }
+
+    /** Top-right trash clears the cart; only use it for a customer-only test cart. */
+    public void deleteCustomerFromCart(String email) {
+        attachedCustomerRow(email);
+        if (!visibleElements(PRODUCTS_ADDED_TO_CART).isEmpty())
+            throw new IllegalStateException("Cannot clear the customer test cart while it contains product rows");
+        clearCart();
+        waitUntilCustomerRemoved();
+    }
+
+    private void clearCart() {
+        WebElement delete = customerScreenWait().until(ignored -> {
+            List<WebElement> icons = driver.findElements(customerLocators.get("customer.ui.cart.delete"))
+                    .stream().filter(WebElement::isDisplayed).filter(WebElement::isEnabled).toList();
+            if (icons.size() > 1) throw new IllegalStateException("Top-right cart Clear cart icon is ambiguous");
+            return icons.isEmpty() ? null : icons.getFirst();
+        });
+        delete.click();
+    }
+
+    public void claimEmptySaleCart() {
+        findElement(HOME);
+        if (!visibleElements(PRODUCTS_ADDED_TO_CART).isEmpty()
+                || isVisible(customerLocators.get("customer.ui.cart.customerRow"))) {
+            throw new IllegalStateException("Simple Sale requires an empty cart");
+        }
+        ownsSaleCart = true;
+        expectedCartProduct = null;
+    }
+
+    public void clearOwnedSaleCart(String email) {
+        if (!ownsSaleCart) return;
+        closeSearchIfOpen(CURRENT_SEARCH);
+        closeSearchIfOpen(LEGACY_SEARCH);
+        findElement(HOME);
+        var customers = visibleElements(customerLocators.get("customer.ui.cart.customerRow"));
+        var products = visibleElements(PRODUCTS_ADDED_TO_CART);
+        if (customers.isEmpty() && products.isEmpty()) {
+            ownsSaleCart = false;
+            return;
+        }
+        if (customers.size() != 1 || customers.getFirst().findElements(IosLocators.buttonContaining(email))
+                .stream().noneMatch(WebElement::isDisplayed)) {
+            throw new IllegalStateException("Unable to verify the test customer for Simple Sale cart cleanup");
+        }
+        if (!products.isEmpty() && (products.size() != 1 || !matchesCartProduct(products.getFirst()))) {
+            throw new IllegalStateException("Unable to verify the test item for Simple Sale cart cleanup");
+        }
+        clearCart();
+        waitUntilCustomerRemoved();
+        wait.until(ignored -> visibleElements(PRODUCTS_ADDED_TO_CART).isEmpty());
+        ownsSaleCart = false;
+    }
+
+    public void waitUntilCustomerRemoved() {
+        customerScreenWait().withMessage("Customer row must disappear and cart Add Customer row must return")
+                .until(ignored -> visibleElements(customerLocators.get("customer.ui.cart.customerRow")).isEmpty()
+                        && isVisible(customerLocators.get("customer.ui.cart.addCustomerRow")));
+    }
+
+    public void waitUntilReadyForCustomer() {
+        customerScreenWait().until(ExpectedConditions.visibilityOfElementLocated(ADD_CUSTOMER));
+    }
+
+    private org.openqa.selenium.support.ui.WebDriverWait customerScreenWait() {
+        var customerWait = new org.openqa.selenium.support.ui.WebDriverWait(driver,
+                com.pos.utils.ConfigManager.timeout("wait.customer.screen.seconds", 15));
+        customerWait.ignoring(org.openqa.selenium.StaleElementReferenceException.class);
+        return customerWait;
+    }
+
+    public boolean isCustomerAttached(String email) {
+        if (email == null || email.isBlank()) return false;
+        return visibleElements(customerLocators.get("customer.ui.cart.customerRow")).stream()
+                .anyMatch(row -> row.findElements(IosLocators.buttonContaining(email)).stream()
+                        .anyMatch(WebElement::isDisplayed));
     }
 
     /** @deprecated Use openAddCustomer(). */
@@ -49,27 +159,84 @@ public class HomePage extends BasePage {
         }
 
         clickElement(OPEN_SEARCH);
-        findElement(PRODUCTS);
-
-        if (!isVisible(PRODUCTS_TAB_SELECTED)) {
-            clickElement(PRODUCTS);
+        ProductSearch search = wait.withMessage("Expected the current or legacy POS product search")
+                .until(ignored -> {
+                    if (isVisible(SEARCH_HOME) || isVisible(SEARCH_HOME_PRODUCTS)) return CURRENT_SEARCH;
+                    return isVisible(PRODUCTS) ? LEGACY_SEARCH : null;
+                });
+        if (!"1".equals(findElement(search.products()).getAttribute("value"))) {
+            clickElement(search.products());
+            wait.until(ignored -> "1".equals(findElement(search.products()).getAttribute("value")));
         }
 
-        sendKeys(SEARCH_INPUT, sku);
+        // Reselecting an already selected Products tab can rebuild the search field
+        // during native typing and drop characters. Focus the settled field first.
+        clickElement(search.input());
+        findElement(search.input()).clear();
+        clickElement(search.input());
+        WebElement input = wait.until(ignored -> {
+            WebElement current = findElement(search.input());
+            try {
+                return current.isEnabled() && current.equals(driver.switchTo().activeElement()) ? current : null;
+            } catch (org.openqa.selenium.NoSuchElementException noFocus) { return null; }
+        });
+        input.sendKeys(sku);
+        wait.withMessage("Product search must retain the complete requested SKU")
+                .until(ignored -> sku.equals(findElement(search.input()).getAttribute("value")));
         By matchingSku = IosLocators.buttonContaining(sku);
-        WebElement matchingResult = wait.until(
-                ExpectedConditions.elementToBeClickable(matchingSku));
+        Pattern exactSku = Pattern.compile("(?i)(?<![a-z0-9_-])" + Pattern.quote(sku) + "(?![a-z0-9_-])");
+        WebElement matchingResult = wait.withMessage("Expected a unique product result for the requested SKU")
+                .until(ignored -> {
+                    var matches = visibleElements(matchingSku).stream().filter(WebElement::isEnabled)
+                            .filter(result -> {
+                                String name = result.getAttribute("name");
+                                return name != null && exactSku.matcher(name).find();
+                            }).toList();
+                    return matches.size() == 1 ? matches.getFirst() : null;
+                });
 
         String resultName = matchingResult.getAttribute("name");
         String productName = extractProductName(resultName);
+        int detailsStart = resultName.indexOf(", •");
+        if (detailsStart < 0) detailsStart = resultName.indexOf(", $");
+        expectedCartProduct = detailsStart > 0 ? resultName.substring(0, detailsStart) : productName;
         matchingResult.click();
-        findElements(PRODUCTS_ADDED_TO_CART);
+        rejectOversellPrompt(sku);
+        closeSearchIfOpen(search);
+        wait.withMessage("Expected the requested product and variant in the cart")
+                .until(ignored -> {
+                    rejectOversellPrompt(sku);
+                    return visibleElements(PRODUCTS_ADDED_TO_CART).stream().anyMatch(this::matchesCartProduct);
+                });
         lastAddedProductName = productName;
         lastAddedSku = sku;
+    }
 
-        if (isVisible(CLOSE_SEARCH)) {
-            clickElement(CLOSE_SEARCH);
-            wait.until(ExpectedConditions.invisibilityOfElementLocated(SEARCH_INPUT));
+    private void rejectOversellPrompt(String sku) {
+        if (!isVisible(OVERSELL_GUARD)) return;
+        String reason = isVisible(SOLD_OUT) ? "Item is sold out in store" : "POS opened the stock guard";
+        IllegalStateException failure = new IllegalStateException(reason + " for SKU " + sku);
+        try {
+            clickElement(OVERSELL_CLOSE);
+            waitUntilHidden(OVERSELL_GUARD);
+            closeSearchIfOpen(CURRENT_SEARCH);
+            closeSearchIfOpen(LEGACY_SEARCH);
+        } catch (RuntimeException cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+        }
+        throw failure;
+    }
+
+    private boolean matchesCartProduct(WebElement row) {
+        String label = row.getAttribute("label");
+        return expectedCartProduct != null && label != null
+                && (label.equals(expectedCartProduct) || label.startsWith(expectedCartProduct + ", "));
+    }
+
+    private void closeSearchIfOpen(ProductSearch search) {
+        if (isVisible(search.close())) {
+            clickElement(search.close());
+            waitUntilHidden(search.input());
         }
     }
 
@@ -157,14 +324,9 @@ public class HomePage extends BasePage {
             throw new IllegalArgumentException("Customer email must not be blank");
         }
 
-        String normalizedEmail = customerEmail.toLowerCase(Locale.ROOT);
-        By matchingCustomer = IosLocators.buttonContaining(customerEmail);
         try {
-            return wait.until(ignored -> driver.findElements(matchingCustomer).stream()
-                    .filter(WebElement::isDisplayed)
-                    .map(customer -> customer.getAttribute("name"))
-                    .anyMatch(customerName -> customerName != null
-                            && customerName.toLowerCase(Locale.ROOT).contains(normalizedEmail)));
+            attachedCustomerRow(customerEmail);
+            return true;
         } catch (TimeoutException timeout) {
             return false;
         }

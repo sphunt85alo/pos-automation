@@ -5,14 +5,34 @@ import io.appium.java_client.AppiumBy;
 import io.appium.java_client.ios.IOSDriver;
 import org.openqa.selenium.By;
 import org.openqa.selenium.WebElement;
+import org.openqa.selenium.Point;
+import org.openqa.selenium.Rectangle;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.support.ui.ExpectedConditions;
 
 public class PaymentOptionsPage extends BasePage {
     private static final By PAYMENTS_SCREEN = AppiumBy.accessibilityId("Screen.CheckoutSelectPayment");
+    private static final By CASH = AppiumBy.accessibilityId("Screen.CheckoutSelectPayment.Cash");
+    private static final By EXACT_TOTAL = AppiumBy.accessibilityId("Screen.AcceptCash.AmountReceivedOption1");
 
     public PaymentOptionsPage(IOSDriver driver) { super(driver); }
 
     public void selectCashPayment() {
-        // Current build does not expose the Cash tile; preserve its existing native target.
+        WebElement cash;
+        try { cash = wait.until(ExpectedConditions.elementToBeClickable(CASH)); }
+        catch (TimeoutException legacyBuild) { cash = null; }
+        if (cash != null) {
+            cash.click();
+            waitUntilHidden(CASH);
+            return;
+        }
+        // After the EDP extension closes, iOS can incorrectly mark the displayed
+        // checkout subtree invisible. XPath still exposes its exact control bounds.
+        if (tapPresentControl("Screen.CheckoutSelectPayment.Cash")) {
+            wait.until(ExpectedConditions.presenceOfElementLocated(snapshotControl("Screen.AcceptCash.AmountReceivedOption1")));
+            return;
+        }
+        // Compatibility for older builds that do not expose the Cash control.
         WebElement paymentScreen = findElement(PAYMENTS_SCREEN);
         logger.log(System.Logger.Level.DEBUG, "Using iPad Cash tile accessibility fallback");
         tap(IpadCheckoutLayout.cashTile(paymentScreen.getRect(), driver.manage().window().getSize()));
@@ -20,9 +40,39 @@ public class PaymentOptionsPage extends BasePage {
     }
 
     public void selectTotalCashOption() {
+        WebElement exact;
+        try { exact = wait.until(ExpectedConditions.elementToBeClickable(EXACT_TOTAL)); }
+        catch (TimeoutException legacyBuild) { exact = null; }
+        if (exact != null) {
+            exact.click();
+            // The observed exact-total preset submits immediately; never tap Apply again.
+            waitUntilHidden(EXACT_TOTAL);
+            return;
+        }
+        if (tapPresentControl("Screen.AcceptCash.AmountReceivedOption1")) return;
         // The exact total is the first preset in the supported iPad layout.
         // No automatic retry: repeating a payment action could change the sale.
         logger.log(System.Logger.Level.DEBUG, "Using iPad exact-total accessibility fallback");
         tap(IpadCheckoutLayout.exactTotal(driver.manage().window().getSize()));
+    }
+
+    private static By snapshotControl(String id) {
+        return AppiumBy.xpath("//*[@name='" + id + "']");
+    }
+
+    private boolean tapPresentControl(String id) {
+        var controls = driver.findElements(snapshotControl(id));
+        if (controls.isEmpty()) return false;
+        if (controls.size() != 1) throw new IllegalStateException("Ambiguous payment control: " + id);
+        WebElement control = controls.getFirst();
+        Rectangle bounds = control.getRect();
+        var window = driver.manage().window().getSize();
+        if (!control.isEnabled() || bounds.getWidth() <= 0 || bounds.getHeight() <= 0
+                || bounds.getX() < 0 || bounds.getY() < 0
+                || bounds.getX() + bounds.getWidth() > window.getWidth()
+                || bounds.getY() + bounds.getHeight() > window.getHeight())
+            throw new IllegalStateException("Payment control has no enabled on-screen target: " + id);
+        tap(new Point(bounds.getX() + bounds.getWidth() / 2, bounds.getY() + bounds.getHeight() / 2));
+        return true;
     }
 }
