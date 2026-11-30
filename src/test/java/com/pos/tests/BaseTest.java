@@ -15,8 +15,12 @@ import org.openqa.selenium.support.ui.WebDriverWait;
 import org.testng.ITestContext;
 import org.testng.ITestResult;
 import org.testng.Reporter;
+import org.testng.SkipException;
 import org.testng.annotations.*;
 import org.testng.xml.XmlSuite;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Listeners({TestListener.class, RunReportListener.class})
@@ -24,6 +28,8 @@ public class BaseTest {
     private static final System.Logger LOG = System.getLogger(BaseTest.class.getName());
     private static final AtomicBoolean SUITE_ACTIVE = new AtomicBoolean();
     private static final String OWNER = "com.pos.suite.owner";
+    private static final String CART_UNVERIFIED = "com.pos.suite.cartUnverified";
+    private static final String APP_RECOVERED = "com.pos.test.appRecovered";
     private static final By HOME_SCREEN = AppiumBy.accessibilityId("Screen.Home");
     private static final By PIN_SCREEN = AppiumBy.accessibilityId("Screen.PinVerification");
     private final AppiumServer appiumServer = new AppiumServer();
@@ -46,7 +52,7 @@ public class BaseTest {
             throw new IllegalStateException("Another suite owns the iPad session; use separate JVMs/devices for concurrent runs");
         context.getSuite().setAttribute(OWNER, this);
         try {
-            DriverFactory.initializeDriver(udid, appiumServer.start());
+            startSession(udid);
             context.getSuite().setAttribute(TestListener.SUITE_DRIVER, DriverFactory.requireDriver());
         } catch (RuntimeException startupError) {
             try { appiumServer.close(); }
@@ -55,6 +61,10 @@ public class BaseTest {
             SUITE_ACTIVE.set(false);
             throw startupError;
         }
+    }
+
+    void startSession(String udid) {
+        DriverFactory.initializeDriver(udid, appiumServer.start());
     }
 
     static void requireSerialExecution(XmlSuite suite) {
@@ -82,6 +92,16 @@ public class BaseTest {
         }
     }
 
+    @BeforeMethod(alwaysRun = true)
+    public void requireVerifiedCart(ITestContext context) {
+        if (Boolean.TRUE.equals(context.getSuite().getAttribute(CART_UNVERIFIED)))
+            throw new SkipException("The previous scenario could not verify a clean POS device state");
+    }
+
+    protected void markCartUnverified(ITestResult result) {
+        result.getTestContext().getSuite().setAttribute(CART_UNVERIFIED, true);
+    }
+
     /** Successful tests remain on Home; only failed tests trigger app recovery. */
     @AfterMethod(alwaysRun = true)
     public void recoverAppAfterFailure(ITestResult result) {
@@ -89,14 +109,21 @@ public class BaseTest {
         if (result.getStatus() != ITestResult.FAILURE || !(value instanceof IOSDriver driver)
                 || driver.getSessionId() == null) return;
         try {
-            resetApp();
-            new WebDriverWait(driver, ConfigManager.timeout("wait.recovery.seconds", 15))
-                    .ignoring(StaleElementReferenceException.class)
-                    .until(ignored -> isVisible(driver, HOME_SCREEN) || isVisible(driver, PIN_SCREEN));
-            FailureEvidence.note("App recovery", "POS application restarted after test failure.");
+            restartAppForRecovery(result);
         } catch (RuntimeException recoveryError) {
             warn("Unable to restart POS application after failure", recoveryError);
         }
+    }
+
+    protected void restartAppForRecovery(ITestResult result) {
+        if (Boolean.TRUE.equals(result.getAttribute(APP_RECOVERED))) return;
+        IOSDriver driver = DriverFactory.requireDriver();
+        resetApp();
+        new WebDriverWait(driver, ConfigManager.timeout("wait.recovery.seconds", 15))
+                .ignoring(StaleElementReferenceException.class)
+                .until(ignored -> isVisible(driver, HOME_SCREEN) || isVisible(driver, PIN_SCREEN));
+        result.setAttribute(APP_RECOVERED, true);
+        FailureEvidence.note("App recovery", "POS application restarted after test failure.");
     }
 
     @AfterSuite(alwaysRun = true)
@@ -106,6 +133,7 @@ public class BaseTest {
         Object owner = context.getSuite().getAttribute(OWNER);
         if (!(owner instanceof BaseTest resources)) return;
         try {
+            if (Boolean.getBoolean("appium.timings.enabled")) captureAppiumTimings();
             try { DriverFactory.quitDriver(); }
             catch (RuntimeException quitError) { warn("Unable to close iOS driver", quitError); }
         } finally {
@@ -116,6 +144,22 @@ public class BaseTest {
                 context.getSuite().removeAttribute(OWNER);
                 SUITE_ACTIVE.set(false);
             }
+        }
+    }
+
+    private static void captureAppiumTimings() {
+        IOSDriver driver = DriverFactory.getDriver();
+        if (driver == null || driver.getSessionId() == null) return;
+        try {
+            var events = driver.getEvents();
+            Path directory = Path.of(System.getProperty("allure.results.directory", "results/allure-results"));
+            Files.createDirectories(directory);
+            Path output = Files.createTempFile(directory, "appium-events-", ".json");
+            events.save(output);
+            LOG.log(System.Logger.Level.INFO, "Appium event timings: {0}", output.toAbsolutePath());
+        } catch (IOException | RuntimeException error) {
+            LOG.log(System.Logger.Level.WARNING, "Unable to capture Appium event timings ({0})",
+                    error.getClass().getSimpleName());
         }
     }
 

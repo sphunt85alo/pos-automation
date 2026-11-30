@@ -22,7 +22,8 @@ The same names and suite label are applied to native Allure test results while
 Java method names and Maven test selectors remain unchanged.
 Failed and broken scenarios appear after passed/skipped rows in each suite's
 summary table; failed setup/cleanup entries follow them at the bottom.
-`SanitySuite.cleanUpEdpScenario` displays as **EDP Clean Up**. These configuration
+`SanitySuite.cleanUpEdpScenario` displays as **EDP Clean Up**, and
+`SanitySuite.cleanUpSimpleSale` displays as **Simple Sale Clean Up**. These configuration
 failures remain separate from the pie chart's scenario counts.
 CustomerSuite uses **Add Customer** as its report title. Its
 scenarios display as **add Customer With FullBirthday**, **addCustomer WithMonthAndDay**,
@@ -276,10 +277,18 @@ Native selectors captured on 2026-10-26 live in `locators/edp.properties` and us
 the existing configuration override mechanism. `EdpCartPage` waits for the line
 discount and recalculated totals instead of treating modal dismissal as success.
 The positive `applyFtEmployeeDiscount` scenario skips the cart item editor,
-validates the discount, and then uses the regular sale's shared cash checkout
-helper: Checkout, Cash, exact total, and return Home. It verifies the cart is empty
-before cleanup and restores the normal associate. The negative ID-confirmation
-scenario stops before payment and removes its own test cart afterward.
+validates the discount, and then uses the same cash checkout flow as Simple Sale.
+Both require a payment completion screen and verify that checkout emptied the cart
+and detached the customer. Simple Sale also verifies the updated cart quantity
+before payment. EDP restores the normal associate after checkout or after removing
+the unpaid cart in the ID-confirmation scenario.
+
+Before cash submission, recovery can relaunch the app to exit checkout and clear a
+cart whose customer and product match the test. After submission is attempted,
+recovery relaunches and checks the cart without clearing it or retrying payment.
+If the cart cannot be verified empty, the remaining scenarios in that TestNG suite
+are skipped. The original checkout failure is retained even when recovery verifies
+an empty cart.
 On builds that incorrectly report the displayed checkout controls as invisible
 after EDP, cash selection uses the unique control's native bounds, requiring an
 enabled target inside the window. The exact-total action is tapped once.

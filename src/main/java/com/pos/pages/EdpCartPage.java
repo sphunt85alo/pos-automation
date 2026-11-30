@@ -1,7 +1,6 @@
 package com.pos.pages;
 
 import com.pos.mobile.EdpAmounts;
-import com.pos.mobile.IosLocators;
 import com.pos.utils.ConfigManager;
 import io.appium.java_client.AppiumBy;
 import io.appium.java_client.ios.IOSDriver;
@@ -13,30 +12,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/** Assertions and cleanup are restricted to the one-item cart created by an EDP scenario. */
+/** Reads and verifies the one-item cart created by an EDP scenario. */
 public class EdpCartPage extends BasePage {
-    private static final By HOME = AppiumBy.accessibilityId("Component.AppNavigation.TabBar.NavUtility.lockScreen");
     private static final By LINES = AppiumBy.iOSNsPredicateString(
             "type == 'XCUIElementTypeButton' AND name BEGINSWITH 'Screen.Cart.cartLineItem-'");
-    private static final By CUSTOMER = AppiumBy.accessibilityId("Screen.Cart.CustomerRow");
-    private static final By SEARCH_BACK = AppiumBy.accessibilityId("Component.SearchBar.Text.CancelSearchIconLeft");
     private static final By SUBTOTAL = AppiumBy.iOSNsPredicateString(
             "type == 'XCUIElementTypeButton' AND label BEGINSWITH 'Subtotal,'");
     private static final By TAX = AppiumBy.accessibilityId("Screen.Cart.CartTaxesCell");
     private static final By TOTAL = AppiumBy.accessibilityId("Screen.Cart.CheckoutButton");
-    private static final By CLEAR = AppiumBy.iOSNsPredicateString(
-            "type == 'XCUIElementTypeButton' AND name == 'Screen.Cart.AddCartButton' AND label == 'Clear cart'");
     private static final Pattern USD = Pattern.compile("\\$\\d+(?:,\\d{3})*\\.\\d{2}");
-    private boolean ownsCart;
 
     public EdpCartPage(IOSDriver driver) { super(driver, "wait.edp.screen.seconds", 30); }
-
-    public void claimEmptyCart() {
-        findElement(HOME);
-        if (!visibleElements(LINES).isEmpty() || !visibleElements(CUSTOMER).isEmpty())
-            throw new IllegalStateException("EDP requires an empty cart; an existing cart will not be cleared");
-        ownsCart = true;
-    }
 
     public CartSnapshot readSingleItemCart() {
         List<WebElement> rows = findElements(LINES);
@@ -71,29 +57,6 @@ public class EdpCartPage extends BasePage {
                             && current.total().compareTo(current.subtotal().add(current.tax())) == 0
                             ? current : null;
                 });
-    }
-
-    /** Observe post-payment state before cleanup can remove any remaining test data. */
-    public void waitUntilCartEmpty() {
-        findElement(HOME);
-        wait.until(ignored -> visibleElements(LINES).isEmpty() && visibleElements(CUSTOMER).isEmpty());
-    }
-
-    public void clearOwnedCart(String expectedEmail) {
-        if (!ownsCart) return;
-        if (!isVisible(HOME) && isVisible(SEARCH_BACK)) clickElement(SEARCH_BACK);
-        findElement(HOME);
-        List<WebElement> rows = visibleElements(LINES);
-        List<WebElement> customers = visibleElements(CUSTOMER);
-        if (rows.size() > 1 || customers.size() > 1)
-            throw new IllegalStateException("Unexpected cart contents; EDP cleanup stopped");
-        if (!customers.isEmpty() && customers.getFirst().findElements(IosLocators.buttonContaining(expectedEmail)).isEmpty())
-            throw new IllegalStateException("Unexpected customer; EDP cleanup stopped");
-        if (!rows.isEmpty() && customers.isEmpty())
-            throw new IllegalStateException("Unrecognized item-only cart; EDP cleanup stopped");
-        if (!rows.isEmpty() || !customers.isEmpty()) clickElement(CLEAR);
-        wait.until(ignored -> visibleElements(LINES).isEmpty() && visibleElements(CUSTOMER).isEmpty());
-        ownsCart = false;
     }
 
     private static BigDecimal onlyAmount(String label) {

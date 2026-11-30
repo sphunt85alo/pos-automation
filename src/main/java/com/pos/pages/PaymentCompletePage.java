@@ -1,44 +1,58 @@
 package com.pos.pages;
 
+import io.qameta.allure.Allure;
 import io.appium.java_client.AppiumBy;
 import io.appium.java_client.ios.IOSDriver;
 import org.openqa.selenium.By;
 import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.WebElement;
 
 public class PaymentCompletePage extends BasePage {
 
-    // The Home container can remain visible behind checkout. Use an interactive control.
-    private static final By HOME = AppiumBy.accessibilityId("Component.AppNavigation.TabBar.NavUtility.lockScreen");
     private static final By PAYMENT_OPTIONS = AppiumBy.accessibilityId("Screen.CheckoutSelectPayment");
     private static final By ACCEPT_CASH = AppiumBy.accessibilityId("Screen.AcceptCash");
     private static final By SEND_RECEIPT = AppiumBy.accessibilityId("Screen.CheckoutComplete");
     private static final By RECEIPT_DONE = AppiumBy.accessibilityId("Screen.CheckoutComplete.DoneButton");
     private static final By LEGACY_COMPLETE = AppiumBy.accessibilityId("Screen.PaymentComplete");
     private static final By LEGACY_DONE = AppiumBy.accessibilityId("Payment.Complete.Done");
+    private static final By DIALOG = AppiumBy.accessibilityId("Component.Dialog");
+    private static final By RECEIPT_PROMPT_TITLE = AppiumBy.iOSNsPredicateString(
+            "type == 'XCUIElementTypeStaticText' AND name == 'Component.Dialog.Title'"
+                    + " AND label == 'Customer may still be selecting receipt option'");
+    private static final By COMPLETE_CHECKOUT = AppiumBy.iOSNsPredicateString(
+            "type == 'XCUIElementTypeButton' AND name == 'Component.Dialog.PrimaryButton'"
+                    + " AND label == 'Complete checkout'");
 
     public PaymentCompletePage(IOSDriver driver) {
         super(driver);
     }
 
-    /** Dismisses checkout completion and verifies that interactive Home has returned. */
-    public void finishSaleAndReturnHome() {
+    /** Dismisses the completion screen and confirms the receipt prompt when it appears. */
+    public void tapDoneAndWaitForCheckoutToClose() {
         class Completion {
-            private boolean doneTapped;
+            private int doneAttempts;
+            private boolean doneWasStale;
+            private boolean confirmationAttempted;
             private String pending = "waiting for the receipt screen";
 
             boolean poll() {
                 try {
+                    // The dialog can cover the completion screen, making that screen appear dismissed.
+                    if (doneAttempts > 0) {
+                        var dialogs = visibleElements(DIALOG);
+                        if (!dialogs.isEmpty()) {
+                            if (dialogs.size() == 1) confirmReceiptPrompt(dialogs.getFirst());
+                            else pending = "waiting for one checkout dialog";
+                            return false;
+                        }
+                    }
+
                     boolean receiptVisible = !visibleElements(SEND_RECEIPT).isEmpty();
                     boolean legacyVisible = !receiptVisible && !visibleElements(LEGACY_COMPLETE).isEmpty();
-                    if (!receiptVisible && !legacyVisible) {
-                        pending = "waiting for interactive Home with checkout closed";
-                        return !visibleElements(HOME).isEmpty() && visibleElements(ACCEPT_CASH).isEmpty()
-                                && visibleElements(PAYMENT_OPTIONS).isEmpty();
-                    }
-                    if (doneTapped) {
-                        pending = "Done was tapped, but checkout completion is still visible";
-                        return false;
-                    }
+                    if (doneAttempts > 0 && !receiptVisible && !legacyVisible)
+                        return visibleElements(ACCEPT_CASH).isEmpty() && visibleElements(PAYMENT_OPTIONS).isEmpty();
+                    if (!receiptVisible && !legacyVisible) return false;
+                    if (doneAttempts > 0 && (!doneWasStale || doneAttempts >= 2 || confirmationAttempted)) return false;
 
                     By locator = receiptVisible ? RECEIPT_DONE : LEGACY_DONE;
                     var buttons = visibleElements(locator);
@@ -52,21 +66,42 @@ public class PaymentCompletePage extends BasePage {
                         return false;
                     }
 
-                    done.click();
-                    doneTapped = true;
+                    // A stale response can arrive after navigation. Observe the dialog and screens first.
+                    doneAttempts++;
+                    doneWasStale = false;
                     pending = "waiting for checkout completion to close after Done";
+                    try {
+                        done.click();
+                    } catch (StaleElementReferenceException refreshing) {
+                        doneWasStale = true;
+                    }
                     return false;
                 } catch (StaleElementReferenceException refreshing) {
-                    // The next poll checks the current screen before resolving another Done button.
-                    pending = "the checkout screen or Done button refreshed before it could be verified";
                     return false;
                 }
+            }
+
+            private void confirmReceiptPrompt(WebElement dialog) {
+                if (confirmationAttempted) {
+                    pending = "waiting for the receipt prompt to close after Complete checkout";
+                    return;
+                }
+                pending = "waiting for the receipt prompt's enabled Complete checkout button";
+                if (dialog.findElements(RECEIPT_PROMPT_TITLE).stream().noneMatch(WebElement::isDisplayed)) {
+                    pending = "waiting for the checkout dialog to show the receipt prompt";
+                    return;
+                }
+                var actions = dialog.findElements(COMPLETE_CHECKOUT).stream()
+                        .filter(WebElement::isDisplayed).toList();
+                if (actions.size() != 1 || !actions.getFirst().isEnabled()) return;
+                confirmationAttempted = true;
+                Allure.step("Confirm receipt prompt with Complete checkout", actions.getFirst()::click);
             }
         }
 
         Completion completion = new Completion();
         wait.withMessage(() -> "Could not finish checkout: " + completion.pending)
                 .until(driver -> completion.poll());
-        logger.log(System.Logger.Level.INFO, "Home screen verified after payment");
+        logger.log(System.Logger.Level.INFO, "Checkout closed after Done");
     }
 }

@@ -9,6 +9,7 @@ public final class ReportNames {
             "com.pos.tests.SanitySuite.applyFtEmployeeDiscount", "Apply FT Employee EDP Discount",
             "com.pos.tests.SanitySuite.edpRequiresIdConfirmation", "Role Validation for EDP Title Enable",
             "com.pos.tests.SanitySuite.cleanUpEdpScenario", "EDP Clean Up",
+            "com.pos.tests.SanitySuite.cleanUpSimpleSale", "Simple Sale Clean Up",
             "com.pos.tests.CustomerSuite.addCustomerWithFullBirthday", "add Customer With FullBirthday",
             "com.pos.tests.CustomerSuite.addCustomerWithMonthAndDay", "addCustomer WithMonthAndDay",
             "com.pos.tests.CustomerSuite.addCustomerWithRequiredFields", "add Customer WithRequiredFields");

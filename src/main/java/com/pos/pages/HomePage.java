@@ -34,6 +34,9 @@ public class HomePage extends BasePage {
             "type == 'XCUIElementTypeStaticText' AND label == 'Item is sold out in store'");
     private static final By PRODUCTS_ADDED_TO_CART = AppiumBy.iOSNsPredicateString(
             "type == 'XCUIElementTypeButton' AND name BEGINSWITH 'Screen.Cart.cartLineItem-'");
+    private static final By SUBTOTAL = AppiumBy.iOSNsPredicateString(
+            "type == 'XCUIElementTypeButton' AND label BEGINSWITH 'Subtotal,'");
+    private static final Pattern SUBTOTAL_QUANTITY = Pattern.compile("\\b([0-9]+(?:,[0-9]{3})*) items?,");
     private static final By CHECKOUT = AppiumBy.accessibilityId("Screen.Cart.CheckoutButton");
 
     private final com.pos.mobile.ConfiguredLocators customerLocators =
@@ -95,8 +98,9 @@ public class HomePage extends BasePage {
         findElement(HOME);
         if (!visibleElements(PRODUCTS_ADDED_TO_CART).isEmpty()
                 || isVisible(customerLocators.get("customer.ui.cart.customerRow"))) {
-            throw new IllegalStateException("Simple Sale requires an empty cart");
+            throw new IllegalStateException("The sale scenario requires an empty cart");
         }
+        waitUntilSaleCartEmpty();
         ownsSaleCart = true;
         expectedCartProduct = null;
     }
@@ -109,20 +113,45 @@ public class HomePage extends BasePage {
         var customers = visibleElements(customerLocators.get("customer.ui.cart.customerRow"));
         var products = visibleElements(PRODUCTS_ADDED_TO_CART);
         if (customers.isEmpty() && products.isEmpty()) {
+            waitUntilSaleCartEmpty();
             ownsSaleCart = false;
             return;
         }
         if (customers.size() != 1 || customers.getFirst().findElements(IosLocators.buttonContaining(email))
                 .stream().noneMatch(WebElement::isDisplayed)) {
-            throw new IllegalStateException("Unable to verify the test customer for Simple Sale cart cleanup");
+            throw new IllegalStateException("Unable to verify the test customer for cart cleanup");
         }
         if (!products.isEmpty() && (products.size() != 1 || !matchesCartProduct(products.getFirst()))) {
-            throw new IllegalStateException("Unable to verify the test item for Simple Sale cart cleanup");
+            throw new IllegalStateException("Unable to verify the test item for cart cleanup");
         }
         clearCart();
-        waitUntilCustomerRemoved();
-        wait.until(ignored -> visibleElements(PRODUCTS_ADDED_TO_CART).isEmpty());
+        waitUntilSaleCartEmpty();
         ownsSaleCart = false;
+    }
+
+    public void waitUntilSaleCartEmpty() {
+        By addCustomer = customerLocators.get("customer.ui.cart.addCustomerRow");
+        By customer = customerLocators.get("customer.ui.cart.customerRow");
+        wait.withMessage("Expected an enabled Add Customer row, no products, and no attached customer")
+                .until(ignored -> {
+                    var addCustomerRows = visibleElements(addCustomer);
+                    return addCustomerRows.size() == 1 && addCustomerRows.getFirst().isEnabled()
+                            && visibleElements(PRODUCTS_ADDED_TO_CART).isEmpty()
+                            && visibleElements(customer).isEmpty();
+                });
+    }
+
+    public void waitForSaleCartQuantity(long expectedQuantity) {
+        wait.withMessage("Expected the scenario's single cart line with quantity " + expectedQuantity)
+                .until(ignored -> {
+                    var rows = visibleElements(PRODUCTS_ADDED_TO_CART);
+                    var subtotals = visibleElements(SUBTOTAL);
+                    if (rows.size() != 1 || !matchesCartProduct(rows.getFirst()) || subtotals.size() != 1) return false;
+                    String label = subtotals.getFirst().getAttribute("label");
+                    if (label == null) return false;
+                    var quantity = SUBTOTAL_QUANTITY.matcher(label);
+                    return quantity.find() && quantity.group(1).replace(",", "").equals(Long.toString(expectedQuantity));
+                });
     }
 
     public void waitUntilCustomerRemoved() {

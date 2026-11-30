@@ -28,7 +28,9 @@ public class PaymentOptionsPage extends BasePage {
         }
         // After the EDP extension closes, iOS can incorrectly mark the displayed
         // checkout subtree invisible. XPath still exposes its exact control bounds.
-        if (tapPresentControl("Screen.CheckoutSelectPayment.Cash")) {
+        Point cashTarget = findControlTarget("Screen.CheckoutSelectPayment.Cash");
+        if (cashTarget != null) {
+            tap(cashTarget);
             wait.until(ExpectedConditions.presenceOfElementLocated(snapshotControl("Screen.AcceptCash.AmountReceivedOption1")));
             return;
         }
@@ -40,29 +42,39 @@ public class PaymentOptionsPage extends BasePage {
     }
 
     public void selectTotalCashOption() {
+        selectTotalCashOption(() -> {});
+    }
+
+    /** Calls beforeSubmit immediately before sending the action that submits the payment. */
+    public void selectTotalCashOption(Runnable beforeSubmit) {
         WebElement exact;
         try { exact = wait.until(ExpectedConditions.elementToBeClickable(EXACT_TOTAL)); }
         catch (TimeoutException legacyBuild) { exact = null; }
         if (exact != null) {
+            beforeSubmit.run();
             exact.click();
             // The observed exact-total preset submits immediately; never tap Apply again.
             waitUntilHidden(EXACT_TOTAL);
             return;
         }
-        if (tapPresentControl("Screen.AcceptCash.AmountReceivedOption1")) return;
+        Point exactTarget = findControlTarget("Screen.AcceptCash.AmountReceivedOption1");
         // The exact total is the first preset in the supported iPad layout.
         // No automatic retry: repeating a payment action could change the sale.
-        logger.log(System.Logger.Level.DEBUG, "Using iPad exact-total accessibility fallback");
-        tap(IpadCheckoutLayout.exactTotal(driver.manage().window().getSize()));
+        if (exactTarget == null) {
+            logger.log(System.Logger.Level.DEBUG, "Using iPad exact-total accessibility fallback");
+            exactTarget = IpadCheckoutLayout.exactTotal(driver.manage().window().getSize());
+        }
+        beforeSubmit.run();
+        tap(exactTarget);
     }
 
     private static By snapshotControl(String id) {
         return AppiumBy.xpath("//*[@name='" + id + "']");
     }
 
-    private boolean tapPresentControl(String id) {
+    private Point findControlTarget(String id) {
         var controls = driver.findElements(snapshotControl(id));
-        if (controls.isEmpty()) return false;
+        if (controls.isEmpty()) return null;
         if (controls.size() != 1) throw new IllegalStateException("Ambiguous payment control: " + id);
         WebElement control = controls.getFirst();
         Rectangle bounds = control.getRect();
@@ -72,7 +84,6 @@ public class PaymentOptionsPage extends BasePage {
                 || bounds.getX() + bounds.getWidth() > window.getWidth()
                 || bounds.getY() + bounds.getHeight() > window.getHeight())
             throw new IllegalStateException("Payment control has no enabled on-screen target: " + id);
-        tap(new Point(bounds.getX() + bounds.getWidth() / 2, bounds.getY() + bounds.getHeight() / 2));
-        return true;
+        return new Point(bounds.getX() + bounds.getWidth() / 2, bounds.getY() + bounds.getHeight() / 2);
     }
 }

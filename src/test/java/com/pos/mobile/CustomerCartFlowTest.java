@@ -85,6 +85,30 @@ public class CustomerCartFlowTest {
         }
     }
 
+    @Test public void verifiesPersistedQuantityAndObservesTheCartWithoutClearingIt() throws Exception {
+        withShortWaits(() -> {
+            try (Fixture f = new Fixture()) {
+                f.executor.attached = false;
+                f.executor.modern = true;
+                var home = new HomePage(f.driver);
+                home.claimEmptySaleCart();
+                f.executor.attached = true;
+                home.addProductBySku(SKU);
+
+                Assert.expectThrows(TimeoutException.class, () -> home.waitForSaleCartQuantity(2));
+                f.executor.subtotalLabel = "Subtotal,  • 2 items, $20.00";
+                home.waitForSaleCartQuantity(2);
+
+                f.executor.hasProducts = false;
+                Assert.expectThrows(TimeoutException.class, home::waitUntilSaleCartEmpty);
+                Assert.assertTrue(f.executor.attached);
+                Assert.assertFalse(f.executor.clicked.contains("delete"));
+                f.executor.attached = false;
+                home.waitUntilSaleCartEmpty();
+            }
+        });
+    }
+
     @Test public void detailsDoneAndTopRightTrashClearTheCustomerOnlyCart() throws Exception {
         try (Fixture f = new Fixture()) {
             var details = new CustomerDetailsPage(f.driver);
@@ -145,14 +169,18 @@ public class CustomerCartFlowTest {
     private interface Checked { void run() throws Exception; }
     private static void withShortWaits(Checked action) throws Exception {
         String field = "wait.customer.field.seconds", screen = "wait.customer.screen.seconds";
+        String element = "wait.element.seconds";
         String oldField = System.getProperty(field), oldScreen = System.getProperty(screen);
+        String oldElement = System.getProperty(element);
         try {
             System.setProperty(field, "1");
             System.setProperty(screen, "1");
+            System.setProperty(element, "1");
             action.run();
         } finally {
             if (oldField == null) System.clearProperty(field); else System.setProperty(field, oldField);
             if (oldScreen == null) System.clearProperty(screen); else System.setProperty(screen, oldScreen);
+            if (oldElement == null) System.clearProperty(element); else System.setProperty(element, oldElement);
         }
     }
 
@@ -169,6 +197,7 @@ public class CustomerCartFlowTest {
         boolean soldOut, stockPrompt;
         String searchValue = "";
         String cartProductLabel = "Test Product, Black / L, $10.00";
+        String subtotalLabel = "Subtotal,  • 1 item, $10.00";
         final List<String> clicked = new ArrayList<>();
         final List<String> contactLookups = new ArrayList<>();
         CartExecutor() throws Exception { super(URI.create("http://127.0.0.1:1").toURL()); }
@@ -197,6 +226,7 @@ public class CustomerCartFlowTest {
             }
             if (selector.contains("Screen.Cart.cartLineItem-"))
                 return hasProducts ? List.of(element("product")) : List.of();
+            if (selector.contains("Subtotal,")) return hasProducts ? List.of(element("subtotal")) : List.of();
             if (selector.contains("Screen.Cart.AddCartButton") && selector.contains("'Clear cart'")) {
                 usedTopRightTrash = true;
                 return !details && attached ? List.of(element("delete")) : List.of();
@@ -250,6 +280,7 @@ public class CustomerCartFlowTest {
                             : "Test Product, Black / L, •, $10.00, SKU: " + SKU;
                     case "similar-item" -> "Different Product, SKU: " + SKU + "0";
                     case "product" -> cartProductLabel;
+                    case "subtotal" -> subtotalLabel;
                     case "Screen.CustomerInfo.FirstNameField" -> "Automation";
                     case "Screen.CustomerInfo.LastNameField" -> "Required";
                     case "Screen.CustomerInfo.EmailField" -> EMAIL;
